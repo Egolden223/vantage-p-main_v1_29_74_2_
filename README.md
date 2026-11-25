@@ -1,0 +1,32 @@
+# PROTOCOL VANTAGE v1.29.74.2
+
+Application FastAPI de pronostic PMU (trot, plat, obstacle). Déploiement Render (`render.yaml`, Dockerfile).
+
+- Version courante : `app/version.py` (source de vérité). Historique : `CHANGELOG.md` (seul changelog autorisé).
+- Règles du dépôt : 100 fichiers maximum (`tests/test_regressions.py::test_repo_file_budget`), caches et `data/` hors dépôt.
+- Archives locales : `{AAAA-MM-JJ}_R{n}C{m}_{discipline}_{hippodrome}_{distance}m` ; Hugging Face : `{JJ-MM-AA}-{discipline}-{hippodrome}-{distance}m`.
+
+## Nettoyage v1.29.74.2 (25 novembre 2026)
+
+- Garde-fous d'identité du routeur restaurés (concordance des noms, arbitrage de discipline par l'API PMU, label R/C forcé) ; dépôt ramené à 100 fichiers ; détail dans `CHANGELOG.md`.
+
+## Correctif v1.29.74.1 (25 novembre 2026)
+
+- **Router** : construction de `attendu` (URLs + `expected_identity` + hippodrome) avant le secours PMU ; signature `expected_identity` restaurée ; contrôle via `identite_incoherente`.
+- Corrige le NameError silencieux qui rendait le secours PMU inopérant.
+
+## v1.29.74 — Geny / PMU / formules / non-régression
+
+- Geny : tentative **direct-first** avant proxy/ScraperAPI (économie de crédits).
+- Secours collecte **API JSON PMU** gratuite si toutes les sources HTML échouent.
+- Formules tickets A/B/C : poids intra-tranche calibrés (Forme T1, Marché/Ecart T2, veto favori sans forme).
+- Module `nonreg_baseline` : comparaison au corpus walk-forward historique (versions réellement utilisées pour les 160 courses).
+- Philosophies tickets distinctes (A couverture qualité, B laboratoire value/GRU, C ancre marché) avec **min 1 par tranche** conservé.
+
+## Recalibrage actif v1.29.69
+
+Les coefficients actifs par défaut sont : SRI proxy gains `0.65`, proxy cote `0.40`, plancher `0.50`; bonus catalogue B `0.90` et répétitions d’une famille `0.75`; malus M DEGRADE `0.75` et MINIMAL `0.50`; MPA style inconnu `0.50` et MPA négatif sans pénétromètre `0.20`; tocard T3–T4 `0.75`; plafond de rangs marché ≥9 `A:2,B:2`. Le SRI observé, les signaux stricts et les positifs MPA restent inchangés.
+
+## Min1 par tranche actif v1.29.70
+
+La sélection min1 est active par défaut pour A, B et C : au moins un cheval en T1, T2, T3 et T4, lorsque ces tranches sont présentes. **T4 regroupe T4a et T4b**. Les anciennes bornes [3,5]/[5,3] entre T1+T2 et T3+T4 sont abandonnées pour les tickets finaux.
