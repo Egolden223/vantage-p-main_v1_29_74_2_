@@ -548,6 +548,8 @@ class RaceResult(BaseModel):
     quotas_info: Optional[Dict[str, Any]] = None
     ticket_ancre: List[TicketSlot] = Field(default_factory=list)   # v1.29.55 : ticket C (ancré marché : mélange marché + PCH)
     ancre_info: Optional[Dict[str, Any]] = None
+    ticket_pur: List[TicketSlot] = Field(default_factory=list)   # v1.29.74.3 : ticket D (challenger « pur P(top5) », sans aucune contrainte)
+    pur_info: Optional[Dict[str, Any]] = None
     structures_tickets: Optional[Dict[str, Any]] = None   # v1.29.58 : {"A"|"B"|"C": 3 bases + 5 compléments classés, probabilités désordre/bonus/ordre}
     p_top5_in_ticket: Optional[float] = None
     masse_residuelle: Optional[float] = None

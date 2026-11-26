@@ -259,7 +259,7 @@ def resume_on_startup() -> None:
 
 # ------------------------------------------------------------------------------------------- export CSV
 COLONNES = ["lot", "position", "date", "hippodrome", "reunion_course", "discipline", "partants", "mode", "statut_course",
-            "statut_lot", "race_id", "captures_A", "captures_B", "captures_C", "marche_top8", "ordre_top8", "A_moins_marche", "B_moins_marche",
+            "statut_lot", "race_id", "captures_A", "captures_B", "captures_C", "captures_D", "marche_top8", "ordre_top8", "A_moins_marche", "B_moins_marche",
             "C_moins_marche", "top5_reel", "incidents_ticket_A",
             "captures_shadow_A", "captures_shadow_B", "captures_shadow_C",
             "shadow_b3_top5_A", "shadow_b3_top5_B", "shadow_b3_top5_C", "shadow_desordre_k2_A", "shadow_desordre_k2_B", "shadow_desordre_k2_C",
@@ -286,6 +286,7 @@ def export_csv(batch_id: str) -> str:
                         "statut_course": r.get("status"), "captures_A": aud.get("nb_captures"),
                         "captures_B": (aud.get("audit_ticket_B") or {}).get("nb_captures"),
                         "captures_C": (aud.get("audit_ticket_C") or {}).get("nb_captures"),
+            "captures_D": (aud.get("audit_ticket_D") or {}).get("nb_captures"),
                         "C_moins_marche": (None if bl.get("ticket_C_ancre") is None or bl.get("marche_top8") is None
                                            else bl["ticket_C_ancre"] - bl["marche_top8"]),
                         "marche_top8": bl.get("marche_top8"), "ordre_top8": bl.get("ordre_final_top8"),
@@ -307,7 +308,7 @@ def export_csv(batch_id: str) -> str:
 
 # ------------------------------------------------------------------------------------------- export global pour analyse
 _COURSES_COLS = ["race_id", "date_course", "hippodrome", "reunion_course", "discipline", "distance_m", "partants", "mode",
-                 "statut", "version_moteur", "captures_A", "captures_B", "captures_C", "marche_top8", "ordre_top8", "hasard_attendu",
+                 "statut", "version_moteur", "captures_A", "captures_B", "captures_C", "captures_D", "marche_top8", "ordre_top8", "hasard_attendu",
                  "A_moins_marche", "B_moins_marche", "C_moins_marche", "top5_reel", "rang_moyen_reel_A", "incidents_A", "proches_A", "hors_place_A",
                  "captures_shadow_A", "captures_shadow_B", "captures_shadow_C",
                  "shadow_b3_top5_A", "shadow_b3_top5_B", "shadow_b3_top5_C", "shadow_desordre_k2_A", "shadow_desordre_k2_B", "shadow_desordre_k2_C",
@@ -549,6 +550,7 @@ def export_analyse_zip(limit: int = 300, mode: str = "ALL", complet: bool = Fals
             "statut": r.get("status"), "version_moteur": jo.get("version_build") or jo.get("version_ruleset"),
             "captures_A": aud.get("nb_captures"), "captures_B": (aud.get("audit_ticket_B") or {}).get("nb_captures"),
             "captures_C": (aud.get("audit_ticket_C") or {}).get("nb_captures"),
+            "captures_D": (aud.get("audit_ticket_D") or {}).get("nb_captures"),
             "C_moins_marche": (None if bl.get("ticket_C_ancre") is None or bl.get("marche_top8") is None else bl["ticket_C_ancre"] - bl["marche_top8"]),
             "marche_top8": bl.get("marche_top8"), "ordre_top8": bl.get("ordre_final_top8"), "hasard_attendu": bl.get("hasard_attendu"),
             "A_moins_marche": bl.get("ticket_moins_marche"),

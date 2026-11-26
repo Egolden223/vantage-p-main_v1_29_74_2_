@@ -280,6 +280,7 @@ def aggregate_audit_patterns(audits: List[Dict[str, Any]]) -> Dict[str, Any]:
     taux_captures = []
     taux_captures_B = []
     taux_captures_C = []
+    taux_captures_D = []        # v1.29.74.3 : ticket D (challenger « pur P(top5) »)
     causes_ia: Dict[str, int] = {}
     modules_ia: Dict[str, int] = {}
     causes_det: Dict[str, int] = {}
@@ -333,6 +334,9 @@ def aggregate_audit_patterns(audits: List[Dict[str, Any]]) -> Dict[str, Any]:
         _b = audit.get("audit_ticket_B") or {}
         if _b.get("taux_capture_desordre") is not None:
             taux_captures_B.append(_b["taux_capture_desordre"])
+        _d = audit.get("audit_ticket_D") or {}
+        if _d.get("taux_capture_desordre") is not None:
+            taux_captures_D.append(_d["taux_capture_desordre"])
         for m in audit.get("chevaux_manques", []):
             nb_manques_total += 1
             for diag in m.get("signaux_sous_evalues", []):
@@ -361,6 +365,8 @@ def aggregate_audit_patterns(audits: List[Dict[str, Any]]) -> Dict[str, Any]:
         "nb_courses_ticket_B": len(taux_captures_B),
         "taux_capture_moyen_ticket_C": round(sum(taux_captures_C) / len(taux_captures_C), 3) if taux_captures_C else None,
         "nb_courses_ticket_C": len(taux_captures_C),
+        "taux_capture_moyen_ticket_D": round(sum(taux_captures_D) / len(taux_captures_D), 3) if taux_captures_D else None,
+        "nb_courses_ticket_D": len(taux_captures_D),
         # v1.29.67 : captures par PORTÉE (famille, famille x distance, hippodrome) avec IC95 ; effectif_suffisant = au moins 30 courses
         "par_portee": _par_portee(portee_rows),
         # v1.29.58 : gains « champ réduit » par ticket (nb de courses où désordre / bonus / ordre sont atteints)
@@ -488,6 +494,7 @@ def build_post_race_audit(result: RaceResult, arrival: List[ArrivalHorse],
     top5_numeros = {h.numero for h in top5}
     ticket_list = (list(result.ticket) if ticket == "A" else
                    list(getattr(result, "ticket_ancre", None) or []) if ticket == "C" else
+                   list(getattr(result, "ticket_pur", None) or []) if ticket == "D" else
                    list(getattr(result, "ticket_quotas", None) or []))
     ticket_numeros = {t.numero: t for t in ticket_list}
     numeros_A = {t.numero for t in result.ticket}
@@ -803,7 +810,14 @@ def run_full_audit(race_id: str, result: RaceResult, urls: List[str]) -> Dict[st
                                                             resultats_complets=resultats_complets)
         except Exception as e:  # noqa: BLE001
             audit["audit_ticket_C"] = {"erreur": str(e)}
-    audit["comparaison_tickets"] = {"A_captures": audit.get("nb_captures"),
+    if getattr(result, "ticket_pur", None):       # v1.29.74.3 : ticket D (challenger « pur P(top5) »)
+        try:
+            audit["audit_ticket_D"] = build_post_race_audit(result, arrival, confirmation, ticket="D",
+                                                            resultats_complets=resultats_complets)
+        except Exception as e:  # noqa: BLE001
+            audit["audit_ticket_D"] = {"erreur": str(e)}
+    audit["comparaison_tickets"] = {"D_captures": (audit.get("audit_ticket_D") or {}).get("nb_captures"),
+                                    "A_captures": audit.get("nb_captures"),
                                     "B_captures": (audit.get("audit_ticket_B") or {}).get("nb_captures"),
                                     "C_captures": (audit.get("audit_ticket_C") or {}).get("nb_captures")}
     try:
@@ -883,7 +897,7 @@ def _extract_ticket_metrics(audit: dict) -> Dict[str, Any]:
     nb_a, tx_a = _capture_pair(audit)
     out["A_nb"] = nb_a
     out["A_tx"] = tx_a
-    for label, node in (("B", audit.get("audit_ticket_B")), ("C", audit.get("audit_ticket_C"))):
+    for label, node in (("B", audit.get("audit_ticket_B")), ("C", audit.get("audit_ticket_C")), ("D", audit.get("audit_ticket_D"))):
         node = node or {}
         if isinstance(node, dict):
             nb, tx = _capture_pair(node)

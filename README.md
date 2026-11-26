@@ -1,10 +1,18 @@
-# PROTOCOL VANTAGE v1.29.74.2
+# PROTOCOL VANTAGE v1.29.74.4
 
 Application FastAPI de pronostic PMU (trot, plat, obstacle). Déploiement Render (`render.yaml`, Dockerfile).
 
 - Version courante : `app/version.py` (source de vérité). Historique : `CHANGELOG.md` (seul changelog autorisé).
 - Règles du dépôt : 100 fichiers maximum (`tests/test_regressions.py::test_repo_file_budget`), caches et `data/` hors dépôt.
 - Archives locales : `{AAAA-MM-JJ}_R{n}C{m}_{discipline}_{hippodrome}_{distance}m` ; Hugging Face : `{JJ-MM-AA}-{discipline}-{hippodrome}-{distance}m`.
+
+## Ticket C sans plafond de rang 8 v1.29.74.4 (25 novembre 2026)
+
+- Un outsider ou longshot de tout rang entre dans C s'il améliore la couverture du top 5 (P(Top 5) supérieure au membre remplacé), sans casser le minimum par tranche ; texte de règle corrigé ; coupe-circuit `VANTAGE_C_COUVERTURE_TOP5=0` ; détail dans `CHANGELOG.md`.
+
+## Ticket D v1.29.74.3 (25 novembre 2026)
+
+- Ticket challenger « pur P(top5) » : les 8 plus grandes P(Top 5), sans tranche ni quota, pour mesurer le coût des contraintes d'A, B et C. A/B/C inchangés ; coupe-circuit `VANTAGE_TICKET_D=0` ; détail dans `CHANGELOG.md`.
 
 ## Nettoyage v1.29.74.2 (25 novembre 2026)
 

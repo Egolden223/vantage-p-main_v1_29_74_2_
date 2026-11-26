@@ -1,8 +1,8 @@
 """Version build et flags fusion."""
 from __future__ import annotations
 
-VERSION_RULESET = "v1.29.74.2"
-VERSION_BUILD = "v1.29.74.2-NETTOYAGE-GARDE-FOUS-IDENTITE-25112026"
+VERSION_RULESET = "v1.29.74.4"
+VERSION_BUILD = "v1.29.74.4-C-COUVERTURE-TOP5-SANS-PLAFOND-RANG8-25112026"
 VERSION_PACKAGE = "2026-11-25"
 
 FUSION_FLAGS = {
@@ -309,6 +309,8 @@ FUSION_FLAGS = {
             # propose_structural_experiments (batch)
 
     # --- v1.29.73 : philosophies de tickets A/B/C + sélection intra-tranche calibrée ---
+    "c_couverture_top5_outsiders": True,          # v1.29.74.4 : ticket C sans plafond de rang 8 ; un outsider/longshot entre s'il améliore la couverture top 5 (P(Top 5) supérieure) ; coupe-circuit VANTAGE_C_COUVERTURE_TOP5=0
+    "ticket_d_pur_top5": True,                    # v1.29.74.3 : ticket D challenger « 8 plus grandes P(top5) », sans contrainte (n'altère pas A/B/C ; coupe-circuit VANTAGE_TICKET_D=0)
     "ticket_philosophies_abc": True,              # v1.29.73 : chaque ticket a sa philo (A qualité, B value, C marché)
     "intra_tranche_calibrated": True,             # v1.29.73 : poids calibrés diagnostic 160 courses (T2 marché sur A, écart sur B)
     "min1_all_tickets": True,                     # v1.29.73 : min1 T1/T2/T3/T4 sur A, B et C

@@ -269,6 +269,29 @@ def evaluer_structure(structure: Dict | None, top5_numeros: List[int]) -> Dict |
     }
 
 
+
+
+# ======================================================================================================================
+# Ticket D « pur P(top5) » (v1.29.74.3) -- challenger de mesure, sans tranche, quota, borne ni plafond d'outsiders.
+# E[captures] = somme des π_i est linéaire : le meilleur ticket de `size` chevaux est les `size` plus grands π_i
+# (voir pl_inclusion.py). D sert de référence pour chiffrer ce que coûtent les contraintes d'A, B et C.
+# ======================================================================================================================
+def build_ticket_pur_top5(pi: Sequence[float], size: int = 8,
+                          tie_break: Optional[Sequence[float]] = None) -> Dict[str, Any]:
+    """Les `size` indices de plus grande probabilité π_i = P(cheval ∈ Top 5). Départage : `tie_break` décroissant
+    (ex. ordre_final), puis l'indice. Déterministe ; ne dépend d'aucune contrainte de tranche."""
+    n = len(pi)
+    k = max(0, min(int(size), n))
+    tb = list(tie_break) if tie_break is not None and len(tie_break) == n else [0.0] * n
+    ordre = sorted(range(n), key=lambda i: (-float(pi[i]), -float(tb[i] or 0.0), i))
+    sel = ordre[:k]
+    return {
+        "selection": sel,
+        "captures_attendues_modele": round(sum(float(pi[i]) for i in sel), 3),
+        "regle": "8 chevaux de plus grande P(Top 5) (mélange 50 % marché + 50 % PCH, Plackett-Luce) ; "
+                 "aucune tranche, aucun quota, aucune borne, aucun plafond d'outsiders",
+    }
+
 # ==============================================================================================================
 # Fusionné depuis app/engine/ticket_selection_calibrated.py (v1.29.74.2 : budget de 100 fichiers)
 # ticket_selection_calibrated.py
@@ -284,7 +307,8 @@ def evaluer_structure(structure: Dict | None, top5_numeros: List[int]) -> Dict |
 # Règles transverses
 # ------------------
 # - min1 par famille T1 / T2 / T3 / T4 (T4 = T4a∪T4b) conservé sur A, B et C
-# - Plafonds outsiders (rang marché ≥ 9) : A max 1 · B max 2 · C = marché seulement
+# - Plafonds outsiders (rang marché ≥ 9) : A max 1 · B max 2 · C aucun (v1.29.74.4 : le plafond de rang 8 est levé ; un outsider ou
+#   longshot de tout rang entre dans C s'il améliore la couverture du top 5, voir « couverture top 5 » dans build_selection_for_ticket)
 # - Coefficients calibrés sur diagnostic 160 courses (11/11/2026) :
 #     * T1  → forme + score propre
 #     * T2  → marché fort sur A (corrige M-E3) ; écart value sur B
@@ -304,7 +328,7 @@ TRANCHES_DETAIL = ("T1", "T2", "T3", "T4a", "T4b")
 OUTSIDER_CAP = {
     "A": int(os.environ.get("VANTAGE_OUTSIDER_CAP_A", "1")),
     "B": int(os.environ.get("VANTAGE_OUTSIDER_CAP_B", "2")),
-    "C": int(os.environ.get("VANTAGE_OUTSIDER_CAP_C", "0")),  # 0 = seulement si déjà top-8 marché
+    "C": int(os.environ.get("VANTAGE_OUTSIDER_CAP_C", "99")),  # v1.29.74.4 : plus de plafond pour C (l'entrée est conditionnée à la couverture top 5)
 }
 
 # Seuil de qualité minimale pour accepter un T4 forcé (percentile dans la tranche)
@@ -509,6 +533,24 @@ def score_intra_tranche(
     return raw
 
 
+C_REGLE_TEXTE = (
+    "8 chevaux ; ancre marché (8 plus petites cotes) + au moins un cheval par tranche T1/T2/T3/T4 quand elle existe (échange si absente) ; "
+    "bornes T1+T2 / T3+T4 [3,5] non appliquées ; aucun plafond de rang marché : un outsider ou longshot de tout rang remplace un membre "
+    "seulement si sa P(Top 5) (mélange 50 % marché + 50 % PCH) est supérieure, donc si la couverture du top 5 s'améliore"
+)
+
+
+def _c_couverture_top5_active() -> bool:
+    """Ticket C : entrée conditionnelle d'outsiders/longshots (couverture top 5). Défaut actif ; VANTAGE_C_COUVERTURE_TOP5=0 le coupe."""
+    if os.environ.get("VANTAGE_C_COUVERTURE_TOP5", "1").strip().lower() in ("0", "off", "none", "false", "non"):
+        return False
+    try:
+        from app.version import FUSION_FLAGS
+        return bool(FUSION_FLAGS.get("c_couverture_top5_outsiders", True))
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def select_best_in_tranche(
     candidates: Sequence[Any],
     ticket: str,
@@ -619,8 +661,6 @@ def build_selection_for_ticket(
             return False
         is_out = _is_outsider(h, market_ranks)
         if is_out and not force:
-            if ticket == "C" and market_ranks.get(num, 99) > 8:
-                return False
             if n_outsiders >= cap:
                 return False
         selected.append(h)
@@ -668,6 +708,42 @@ def build_selection_for_ticket(
                         composition[wtr] = max(0, composition.get(wtr, 1) - 1)
                     flags.append(f"C_SWAP_MIN1_{tr}")
                     _add(candidate, force=True)
+
+        # v1.29.74.4 : plafond de rang marché 8 LEVÉ pour C. Un cheval de n'importe quel rang (outsider, longshot) entre dans le ticket
+        # s'il AMÉLIORE la couverture du top 5, c.-à-d. si sa P(Top 5) est strictement supérieure à celle du membre qu'il remplace ;
+        # le minimum par tranche (un cheval en T1, T2, T3, T4 quand elles existent) n'est jamais cassé. Coupe-circuit :
+        # VANTAGE_C_COUVERTURE_TOP5=0 (ou flag c_couverture_top5_outsiders à False) → ancrage marché + min1 seulement.
+        if _c_couverture_top5_active():
+            try:
+                from app.engine.ticket_quotas import blend_probabilities
+                _pis = blend_probabilities(horses)
+                _num = lambda h_: getattr(getattr(h_, "cheval", None), "numero", None)  # noqa: E731
+                pi_num = {_num(h_): float(_pis[i_]) for i_, h_ in enumerate(horses) if _num(h_) is not None and i_ < len(_pis)}
+                for _ in range(len(horses)):
+                    pool = [h_ for h_ in horses if _num(h_) in pi_num and _num(h_) not in selected_nums]
+                    removables = [h_ for h_ in selected if _num(h_) in pi_num
+                                  and (_get_tranche(h_) is None or composition.get(_get_tranche(h_), 0) > 1)]
+                    if not pool or not removables:
+                        break
+                    cand = max(pool, key=lambda h_: (pi_num[_num(h_)], -market_ranks.get(_num(h_), 99)))
+                    worst = min(removables, key=lambda h_: (pi_num[_num(h_)], -market_ranks.get(_num(h_), 99)))
+                    if pi_num[_num(cand)] <= pi_num[_num(worst)] + 1e-9:
+                        break
+                    wtr, ctr = _get_tranche(worst), _get_tranche(cand)
+                    selected[selected.index(worst)] = cand
+                    selected_nums.discard(_num(worst))
+                    selected_nums.add(_num(cand))
+                    if wtr:
+                        composition[wtr] = max(0, composition.get(wtr, 1) - 1)
+                    if ctr:
+                        composition[ctr] = composition.get(ctr, 0) + 1
+                    if _is_outsider(worst, market_ranks):
+                        n_outsiders = max(0, n_outsiders - 1)
+                    if _is_outsider(cand, market_ranks):
+                        n_outsiders += 1
+                    flags.append(f"C_COUVERTURE_TOP5_{_num(cand)}")
+            except Exception:  # noqa: BLE001 -- jamais bloquant : on garde l'ancrage marché + min1
+                flags.append("C_COUVERTURE_TOP5_INDISPONIBLE")
         return {
             "selection": selected[:size],
             "composition": composition,
@@ -675,6 +751,7 @@ def build_selection_for_ticket(
             "n_outsiders": n_outsiders,
             "ticket": ticket,
             "method": "market_anchor_min1",
+            "regle": C_REGLE_TEXTE,
         }
 
     # --- A et B : min1 puis complément par score ---

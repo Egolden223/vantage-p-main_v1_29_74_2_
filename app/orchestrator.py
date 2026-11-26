@@ -1045,7 +1045,7 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
                 except Exception as _e68b:  # noqa: BLE001
                     logger.info("Recalibrage v1.29.68 (B) indisponible: %s", _e68b)
                 ticket_b = build_ticket(horses, quotas_info["selection"], roles_map={})
-                # C : « ancré marché » = mêmes bornes T1+T2 / T3+T4 [3,5] SANS minimum par tranche (ce minimum coûte ~0,25 capture/course)
+                # C : sélection historique (bornes [3,5] sans minimum par tranche) ; remplacée ensuite par le min1 (v1.29.70) puis par l'ancre marché + couverture top 5 (v1.29.74.4)
                 ancre_info = build_ticket_quotas(horses, _pi, un_par_tranche=False)
                 ancre_info["pi_source"] = "melange_marche_pch"
                 ancre_info["recouvrement_avec_ticket_A"] = len(set(ancre_info["selection"]) & set(gmo["selection"]))
@@ -1057,6 +1057,8 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
                         ancre_info["selection"] = list(_v68["C"]["selection"])
                         ancre_info["captures_attendues_modele"] = round(sum(_pi[i_] for i_ in ancre_info["selection"]), 3)
                         ancre_info["v1_29_68"] = _v68["C"]["origine"]
+                        ancre_info["regle"] = ("8 chevaux ; mélange 50 % marché + 50 % PCH (Plackett-Luce) ; au moins 1 cheval par tranche "
+                                               "T1/T2/T3/T4 quand elle existe ; bornes T1+T2 / T3+T4 [3,5] non appliquées ; aucun plafond d'outsiders")
                 except Exception as _e68c:  # noqa: BLE001
                     logger.info("Recalibrage v1.29.68 (C) indisponible: %s", _e68c)
                 ticket_c = build_ticket(horses, ancre_info["selection"], roles_map={})
@@ -1094,11 +1096,16 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
                             "selection": _sel_c,
                             "composition": _abc["C"].get("composition", {}),
                             "method": _abc["C"].get("method", "market_anchor_min1"),
+                            "regle": _abc["C"].get("regle") or (ancre_info or {}).get("regle"),
                             "flags": list(_abc["C"].get("flags") or []) + ["PHILO_V173"],
                             "n_outsiders": _abc["C"].get("n_outsiders"),
                             "ticket": "C",
                             "selection_historique": (ancre_info or {}).get("selection"),
                         })
+                        try:      # captures attendues recalculées sur la sélection finale (l'ancienne valeur datait de la sélection historique)
+                            ancre_info["captures_attendues_modele"] = round(sum(_pi[i_] for i_ in _sel_c), 3)
+                        except Exception:  # noqa: BLE001
+                            pass
                         ticket_c = build_ticket(horses, _sel_c, roles_map={})
                     st.details["philosophies_abc"] = _philo_meta
                     st.details["ticket_b_method"] = (quotas_info or {}).get("method")
@@ -1151,6 +1158,28 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
             except Exception as _e:  # la structuration ne doit jamais faire échouer les tickets
                 logger.warning("Structure bases/compléments indisponible: %s", _e)
 
+        # --- v1.29.74.3 : ticket D « pur P(top5) » -- challenger de mesure, indépendant d'A/B/C (aucune de leurs sélections n'est lue
+        # pour le construire, aucune n'est modifiée). Coupe-circuit : VANTAGE_TICKET_D=0 (ou flag ticket_d_pur_top5 à False).
+        ticket_d, pur_info = [], None
+        if (FUSION_FLAGS.get("ticket_d_pur_top5")
+                and os.environ.get("VANTAGE_TICKET_D", "1").strip().lower() not in ("0", "off", "none", "false", "non")):
+            try:
+                from app.engine.ticket import build_ticket_pur_top5
+                from app.engine.ticket_quotas import blend_probabilities as _bp_d
+                _pi_d = _bp_d(horses)
+                _tb_d = [float(getattr(getattr(h, "synthesis", None), "ordre_final", 0.0) or 0.0) for h in horses]
+                pur_info = build_ticket_pur_top5(_pi_d, size=8, tie_break=_tb_d)
+                pur_info["pi_source"] = "melange_marche_pch"
+                _sels_d = {"A": gmo.get("selection"), "B": (quotas_info or {}).get("selection"), "C": (ancre_info or {}).get("selection")}
+                for _lt, _sl in _sels_d.items():
+                    if _sl:
+                        pur_info[f"recouvrement_avec_ticket_{_lt}"] = len(set(pur_info["selection"]) & set(_sl))
+                        pur_info[f"captures_attendues_ticket_{_lt}"] = round(sum(_pi_d[i_] for i_ in _sl), 3)
+                ticket_d = build_ticket(horses, pur_info["selection"], roles_map={})
+            except Exception as _ed:  # noqa: BLE001 -- D ne doit jamais faire échouer A/B/C
+                logger.warning("Ticket D (pur P(top5)) indisponible: %s", _ed)
+                ticket_d, pur_info = [], None
+
         tracer.set_regle_20(
             respectee=True,
             note="Aucun appel à un résultat officiel (arrivée PMU) n'a lieu dans run_pipeline avant "
@@ -1163,7 +1192,7 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
         with tracer.stage("10. Finalisation -- Blocs 10+12 (journalisation GAMMA + présentation finale)") as st:
             result = RaceResult(
                 race_id=race_id, context=race, horses=horses,
-                pool_elargi=gmo["pool_elargi"], ticket=ticket, ticket_quotas=ticket_b, quotas_info=quotas_info, ticket_ancre=ticket_c, ancre_info=ancre_info, structures_tickets=(structures or None),
+                pool_elargi=gmo["pool_elargi"], ticket=ticket, ticket_quotas=ticket_b, quotas_info=quotas_info, ticket_ancre=ticket_c, ancre_info=ancre_info, ticket_pur=ticket_d, pur_info=pur_info, structures_tickets=(structures or None),
                 p_top5_in_ticket=gmo["p_top5_in_ticket"], masse_residuelle=gmo["masse_residuelle"],
                 constraints_report=report,
                 validation_status=(f"VALIDÉ {VERSION_RULESET} (moteur Python)" if all_pass
@@ -1207,6 +1236,11 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
                     "regle": "8 chevaux ; mélange 50 % marché + 50 % PCH (probabilités Plackett-Luce calibrées) ; T1+T2 et T3+T4 dans [3,5] ; pas de minimum par tranche",
                     **{k: v for k, v in ancre_info.items() if k != "selection"},
                     "ticket": [t.model_dump() for t in ticket_c],
+                }
+            if pur_info:      # v1.29.74.3 : ticket D, challenger de mesure (n'altère ni A, ni B, ni C)
+                result.json_output["ticket_D_pur_top5"] = {
+                    **{k: v for k, v in pur_info.items() if k != "selection"},
+                    "ticket": [t.model_dump() for t in ticket_d],
                 }
             if structures:
                 result.json_output["structures_bases_complements"] = structures

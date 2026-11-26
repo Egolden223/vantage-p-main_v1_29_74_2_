@@ -1596,10 +1596,11 @@ def test_run_full_audit_adds_ticket_c_and_comparison(monkeypatch, tmp_path):
     from app import config as cfg
     monkeypatch.setattr(cfg, "AI_POSTRACE", "0")
     audit = A.run_full_audit("abc2", result, [])
-    assert set(audit["comparaison_tickets"]) == {"A_captures", "B_captures", "C_captures"}
+    assert set(audit["comparaison_tickets"]) == {"A_captures", "B_captures", "C_captures", "D_captures"}      # v1.29.74.3 : + ticket D
     assert audit["audit_ticket_C"]["nb_captures"] == audit["comparaison_tickets"]["C_captures"]
     agg = A.aggregate_audit_patterns([{"audit": audit}])
     assert agg["nb_courses_ticket_C"] == 1 and agg["taux_capture_moyen_ticket_C"] is not None
+    assert agg["nb_courses_ticket_D"] == 1 and agg["taux_capture_moyen_ticket_D"] is not None
 
 
 def test_export_and_ui_expose_ticket_c(monkeypatch, tmp_path):
@@ -2937,3 +2938,101 @@ def test_v71_version_flags_et_min1_heritage():
     assert FUSION_FLAGS["recalibrage_v71_pmu_provenance_actif"] is True
     assert FUSION_FLAGS["recalibrage_v70_min1_tickets_abc_actif"] is True
     assert tickets_selection_min1() == ["A", "B", "C"]
+
+
+# ======================= Ticket D « pur P(top5) » (v1.29.74.3) =======================
+def test_v74_3_ticket_d_selection_pure_top8_sans_contrainte():
+    from app.engine.ticket import build_ticket_pur_top5
+    pi = [0.90, 0.20, 0.70, 0.70, 0.10, 0.50, 0.40, 0.30, 0.60, 0.05]
+    out = build_ticket_pur_top5(pi, size=8, tie_break=[0, 0, 1, 2, 0, 0, 0, 0, 0, 0])
+    assert out["selection"] == [0, 3, 2, 8, 5, 6, 7, 1]                               # tri par π décroissant, égalité départagée puis indice
+    assert out["captures_attendues_modele"] == round(sum(pi[i] for i in out["selection"]), 3)
+    assert set(out["selection"]) == set(sorted(range(10), key=lambda i: -pi[i])[:8])   # optimum de E[captures] = somme des 8 plus grands π
+    assert build_ticket_pur_top5(pi, size=20)["selection"].__len__() == 10             # champ plus petit que la taille : tous les chevaux
+    assert build_ticket_pur_top5([], size=8)["selection"] == []
+    assert build_ticket_pur_top5(pi, size=8) == build_ticket_pur_top5(pi, size=8)     # déterministe
+
+
+def test_v74_3_ticket_d_flag_et_version():
+    from app.version import VERSION_RULESET, FUSION_FLAGS
+    assert tuple(int(x) for x in VERSION_RULESET.lstrip("v").split(".")) >= (1, 29, 74, 3)
+    assert FUSION_FLAGS.get("ticket_d_pur_top5") is True
+
+
+def test_v74_3_ticket_d_pipeline_abc_inchanges_et_audit(monkeypatch, tmp_path):
+    """D apparaît (8 chevaux = 8 plus grands π) ; A, B et C sont strictement identiques avec ou sans D ; audit D présent."""
+    from app.engine.post_race_audit import build_post_race_audit
+    from app.engine.ticket_quotas import blend_probabilities
+    from app.models import RaceResult
+    from app.scraping.turfoo_resultats import ArrivalHorse
+    monkeypatch.setenv("VANTAGE_TICKET_D", "0")
+    off = _run_pipeline_offline(monkeypatch, tmp_path / "off", "e2e_d_off")
+    monkeypatch.delenv("VANTAGE_TICKET_D", raising=False)
+    on = _run_pipeline_offline(monkeypatch, tmp_path / "on", "e2e_d_on")
+    r_off, r_on = RaceResult.model_validate(off["result"]), RaceResult.model_validate(on["result"])
+    assert not r_off.ticket_pur and r_off.pur_info is None and "ticket_D_pur_top5" not in (r_off.json_output or {})
+    assert len(r_on.ticket_pur) == 8 and r_on.pur_info and "ticket_D_pur_top5" in r_on.json_output
+    for attr in ("ticket", "ticket_quotas", "ticket_ancre"):                           # A, B, C : mêmes chevaux, mêmes positions
+        assert [(t.position, t.numero) for t in getattr(r_off, attr)] == [(t.position, t.numero) for t in getattr(r_on, attr)], attr
+    pi = blend_probabilities(r_on.horses)
+    top8 = {r_on.horses[i].cheval.numero for i in sorted(range(len(pi)), key=lambda i: -pi[i])[:8]}
+    assert {t.numero for t in r_on.ticket_pur} == top8                                  # D = 8 plus grands π, sans autre règle
+    nums = [h.cheval.numero for h in r_on.horses]
+    arr = [ArrivalHorse(rang=i + 1, numero=n, nom=f"CH{n}") for i, n in enumerate(nums[:5])]
+    d = build_post_race_audit(r_on, arr, None, ticket="D")
+    assert d["ticket_audite"] == "D" and 0 <= d["nb_captures"] <= 5
+
+
+# ======================= Ticket C : plafond de rang 8 levé, entrée conditionnée à la couverture top 5 (v1.29.74.4) =======================
+def _c_fake_field(pis):
+    from types import SimpleNamespace as NS
+    tr = {1: "T1", 2: "T1", 3: "T2", 4: "T2", 5: "T2", 6: "T3", 7: "T3", 8: "T4", 9: "T2", 10: "T3", 11: "T4", 12: "T3"}
+    horses = [NS(cheval=NS(numero=n, cote_avant_course=2.0 + n, cote_matin=None),
+                 synthesis=NS(ordre_final=100 - n, tranche=tr[n])) for n in range(1, 13)]
+    return horses, [pis[n] for n in range(1, 13)]
+
+
+def _c_select(monkeypatch, pis):
+    from app.engine import ticket as T
+    from app.engine import ticket_quotas as Q
+    horses, pi_list = _c_fake_field(pis)
+    with monkeypatch.context() as m:                       # patch limité à cet appel (le pipeline réel doit garder blend_probabilities)
+        m.setattr(Q, "blend_probabilities", lambda hs: pi_list)
+        out = T.build_selection_for_ticket(horses, "C", size=8)
+    return out, {h.cheval.numero for h in out["selection"]}
+
+
+_PIS_BASE = {1: .9, 2: .8, 3: .7, 4: .6, 5: .5, 6: .4, 7: .3, 8: .05, 9: .2, 10: .55, 11: .01, 12: .02}
+
+
+def test_v74_4_c_outsider_rang_9_plus_entre_si_il_ameliore_la_couverture_top5(monkeypatch):
+    monkeypatch.delenv("VANTAGE_C_COUVERTURE_TOP5", raising=False)
+    out, sel = _c_select(monkeypatch, _PIS_BASE)
+    assert sel == {1, 2, 3, 4, 5, 6, 8, 10}               # n°10 (rang marché 10, π .55) remplace n°7 (π .30) ; n°8 (seul T4, π .05) est protégé par min1
+    assert "C_COUVERTURE_TOP5_10" in out["flags"] and out["composition"]["T4"] == 1 and out["composition"]["T3"] == 2
+    assert "plafond" in out["regle"] and "[3,5] non appliquées" in out["regle"]
+
+
+def test_v74_4_c_outsider_sans_gain_de_couverture_n_entre_pas(monkeypatch):
+    monkeypatch.delenv("VANTAGE_C_COUVERTURE_TOP5", raising=False)
+    pis = dict(_PIS_BASE); pis[10] = 0.25                  # < π du plus faible membre remplaçable (n°7, .30)
+    out, sel = _c_select(monkeypatch, pis)
+    assert sel == {1, 2, 3, 4, 5, 6, 7, 8} and not any(f.startswith("C_COUVERTURE_TOP5") for f in out["flags"])
+
+
+def test_v74_4_c_coupe_circuit_et_pipeline_abc_d_inchanges(monkeypatch, tmp_path):
+    monkeypatch.setenv("VANTAGE_C_COUVERTURE_TOP5", "0")
+    out, sel = _c_select(monkeypatch, _PIS_BASE)
+    assert sel == {1, 2, 3, 4, 5, 6, 7, 8}                 # coupe-circuit : ancrage marché + min1 seulement (comportement v1.29.74.3)
+    from app.engine.ticket_quotas import blend_probabilities
+    from app.models import RaceResult
+    off = _run_pipeline_offline(monkeypatch, tmp_path / "off", "e2e_c_off")
+    monkeypatch.delenv("VANTAGE_C_COUVERTURE_TOP5", raising=False)
+    on = _run_pipeline_offline(monkeypatch, tmp_path / "on", "e2e_c_on")
+    r_off, r_on = RaceResult.model_validate(off["result"]), RaceResult.model_validate(on["result"])
+    for attr in ("ticket", "ticket_quotas", "ticket_pur"):   # A, B et D strictement inchangés
+        assert [(t.position, t.numero) for t in getattr(r_off, attr)] == [(t.position, t.numero) for t in getattr(r_on, attr)], attr
+    pi = {h.cheval.numero: p for h, p in zip(r_on.horses, blend_probabilities(r_on.horses))}
+    cap = lambda r: sum(pi[t.numero] for t in r.ticket_ancre)                            # noqa: E731
+    assert len(r_on.ticket_ancre) == 8 and cap(r_on) >= cap(r_off) - 1e-9                # C ne peut que gagner en couverture attendue
+    assert "[3,5] ; pas de minimum" not in (r_on.ancre_info or {}).get("regle", "")      # texte périmé corrigé

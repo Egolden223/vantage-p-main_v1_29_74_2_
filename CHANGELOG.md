@@ -8,6 +8,45 @@
 
 ---
 
+# v1.29.74.4 — TICKET C : PLAFOND DE RANG 8 LEVÉ (ENTRÉE CONDITIONNÉE À LA COUVERTURE TOP 5) + TEXTE DE RÈGLE CORRIGÉ — 25 novembre 2026
+**A, B et D strictement inchangés** (test de non-régression : mêmes chevaux et mêmes positions avec ou sans le nouveau comportement de C). Aucun fichier ajouté (100 fichiers).
+
+## Constat
+- Les bornes T1+T2 / T3+T4 [3,5] / [5,3] ne sont plus appliquées depuis la v1.29.70. Le champ `regle` du ticket C les affichait pourtant encore (« [3,5] ; pas de minimum par tranche ») : texte périmé, corrigé.
+- Le ticket C réel (v1.29.73+, méthode `market_anchor_min1`) = les 8 plus petites cotes + un échange par tranche manquante. Un cheval de rang marché > 8 n'y entrait que par cet échange : plafond de fait (`VANTAGE_OUTSIDER_CAP_C=0`, « seulement si déjà top-8 marché »).
+
+## Changement
+- **Plafond levé pour C** (`OUTSIDER_CAP["C"]` = 99, suppression du refus « rang > 8 »). Tout outsider ou longshot, de n'importe quel rang, peut entrer dans C **à une condition** : il améliore la couverture du top 5, c.-à-d. sa P(Top 5) (mélange 50 % marché + 50 % PCH, la même source que D) est strictement supérieure à celle du membre qu'il remplace. L'échange est répété tant qu'il améliore la somme des π, et ne casse jamais le minimum par tranche (un cheval en T1, T2, T3, T4 quand elles existent). Flags `C_COUVERTURE_TOP5_<n°>`.
+- **Texte de règle** de C (`ancre_info["regle"]`) aligné sur la sélection réelle ; `captures_attendues_modele` de C recalculées sur la sélection finale (l'ancienne valeur datait de la sélection historique).
+- **Coupe-circuit** : `VANTAGE_C_COUVERTURE_TOP5=0` (ou flag `c_couverture_top5_outsiders` à `False`) → comportement v1.29.74.3 (ancrage marché + min1). Plafonds de A (1) et B (2) inchangés.
+- Sur la course synthétique des tests (16 partants), la capture attendue du modèle de C passe de 3,17 à 3,76 : indication uniquement, à confirmer sur les courses réelles (le ticket D permet la comparaison).
+
+## Tests
+3 nouveaux tests (outsider de rang ≥ 9 qui entre quand π supérieure, qui n'entre pas sinon et sans casser min1 ; coupe-circuit ; pipeline : A, B et D inchangés, couverture attendue de C ≥ ancienne, texte corrigé).
+
+## Constat non traité
+Le champ `regle` du ticket B affiche aussi un texte périmé (« [3,5] … »). Non modifié (hors demande).
+
+---
+
+# v1.29.74.3 — TICKET D « PUR P(TOP5) », CHALLENGER DE MESURE — 25 novembre 2026
+**A, B et C sont strictement inchangés** (test de non-régression : mêmes chevaux et mêmes positions avec ou sans D). Aucun fichier ajouté (100 fichiers).
+
+## Objectif
+Objectif du protocole : capturer le plus souvent possible le top 5 (à défaut le top 4). Comme E[captures] = Σ π_i est linéaire, le meilleur ticket de 8 chevaux est, en théorie, les 8 plus grandes P(Top 5). A, B et C y ajoutent des contraintes (tranches, bornes [3,5], minimum par tranche, plafond d'outsiders, multiplicateurs). D les retire toutes pour **mesurer ce qu'elles coûtent ou rapportent**, course par course, sur les mêmes chevaux et la même arrivée.
+
+## Ticket D
+- **Sélection :** les 8 chevaux de plus grande π_i = P(Top 5) du mélange 50 % marché + 50 % PCH (`blend_probabilities`, Plackett-Luce, la même source que le ticket C), départage par `ordre_final` puis par indice. Fonction `build_ticket_pur_top5` dans `app/engine/ticket.py`.
+- **Sortie :** `json_output["ticket_D_pur_top5"]` (règle, ticket, `captures_attendues_modele`, recouvrement et captures attendues de D comparées à A/B/C) ; `RaceResult.ticket_pur` / `pur_info`.
+- **Audit post-course :** `audit_ticket_D`, `comparaison_tickets.D_captures`, `taux_capture_moyen_ticket_D` / `nb_courses_ticket_D` dans l'agrégat, colonne `captures_D` dans les exports du batch.
+- **Coupe-circuit :** `VANTAGE_TICKET_D=0` ou flag `ticket_d_pur_top5` à `False`. Une erreur dans D n'affecte jamais A, B ni C.
+- **Hors périmètre (volontairement) :** l'interface `static/index.html` et le résumé « traitement précédent » (`prior_race.py`) n'affichent pas encore D.
+
+## Tests
+3 nouveaux tests (sélection pure et déterministe, version/flag, pipeline bout en bout : D = 8 plus grands π, A/B/C identiques avec et sans D, audit D).
+
+---
+
 # v1.29.74.2 — NETTOYAGE DU DÉPÔT + RESTAURATION DES GARDE-FOUS D'IDENTITÉ — 25 novembre 2026
 **Aucun changement de scoring, de tickets ni de calibrage.** Aucun module, signal, source ni parseur retiré ou débranché (les modules IA `app/llm/*` sont intacts).
 
