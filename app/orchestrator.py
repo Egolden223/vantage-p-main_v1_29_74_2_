@@ -1042,6 +1042,8 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
                         quotas_info["composition"] = _comp68
                         quotas_info["captures_attendues_modele"] = round(sum(_pi_b[i_] for i_ in quotas_info["selection"]), 3)
                         quotas_info["v1_29_68"] = _v68["B"]["origine"]
+                        quotas_info["regle"] = ("8 chevaux ; au moins 1 cheval par tranche T1/T2/T3/T4 quand elle existe, puis complément par "
+                                                "mélange ordre_final / cote ; bornes T1+T2 / T3+T4 [3,5] non appliquées ; au plus 2 chevaux de rang marché ≥ 9")
                 except Exception as _e68b:  # noqa: BLE001
                     logger.info("Recalibrage v1.29.68 (B) indisponible: %s", _e68b)
                 ticket_b = build_ticket(horses, quotas_info["selection"], roles_map={})
@@ -1084,11 +1086,16 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
                             "selection": _sel_b,
                             "composition": _abc["B"].get("composition", {}),
                             "method": _abc["B"].get("method", "calibrated_intra_tranche"),
+                            "regle": _abc["B"].get("regle") or (quotas_info or {}).get("regle"),
                             "flags": list(_abc["B"].get("flags") or []) + ["PHILO_V173"],
                             "n_outsiders": _abc["B"].get("n_outsiders"),
                             "ticket": "B",
                             "selection_historique": (quotas_info or {}).get("selection"),
                         })
+                        try:      # captures attendues recalculées sur la sélection finale de B
+                            quotas_info["captures_attendues_modele"] = round(sum(_pi[i_] for i_ in _sel_b), 3)
+                        except Exception:  # noqa: BLE001
+                            pass
                         ticket_b = build_ticket(horses, _sel_b, roles_map={})
                     if len(_sel_c) >= 6:
                         ancre_info = dict(ancre_info or {})

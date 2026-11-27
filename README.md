@@ -1,4 +1,4 @@
-# PROTOCOL VANTAGE v1.29.74.4
+# PROTOCOL VANTAGE v1.29.74.4.1
 
 Application FastAPI de pronostic PMU (trot, plat, obstacle). Déploiement Render (`render.yaml`, Dockerfile).
 

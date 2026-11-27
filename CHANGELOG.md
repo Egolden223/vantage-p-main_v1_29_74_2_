@@ -8,6 +8,11 @@
 
 ---
 
+# v1.29.74.4.1 — TEXTE DE RÈGLE DU TICKET B ALIGNÉ SUR LA SÉLECTION RÉELLE — 25 novembre 2026
+**Correction d'affichage uniquement : les sélections d'A, B, C et D sont inchangées.** Le champ `regle` de `ticket_B_quotas` affichait encore « T1+T2 et T3+T4 dans [3,5] » (bornes non appliquées depuis la v1.29.70) ; il décrit maintenant la règle réelle (min1 par tranche, puis score intra-tranche calibré de B, bornes [3,5] non appliquées, plafond de 2 outsiders de rang ≥ 9). `captures_attendues_modele` de B recalculées sur la sélection finale. 1 test ajouté.
+
+---
+
 # v1.29.74.4 — TICKET C : PLAFOND DE RANG 8 LEVÉ (ENTRÉE CONDITIONNÉE À LA COUVERTURE TOP 5) + TEXTE DE RÈGLE CORRIGÉ — 25 novembre 2026
 **A, B et D strictement inchangés** (test de non-régression : mêmes chevaux et mêmes positions avec ou sans le nouveau comportement de C). Aucun fichier ajouté (100 fichiers).
 

@@ -3036,3 +3036,17 @@ def test_v74_4_c_coupe_circuit_et_pipeline_abc_d_inchanges(monkeypatch, tmp_path
     cap = lambda r: sum(pi[t.numero] for t in r.ticket_ancre)                            # noqa: E731
     assert len(r_on.ticket_ancre) == 8 and cap(r_on) >= cap(r_off) - 1e-9                # C ne peut que gagner en couverture attendue
     assert "[3,5] ; pas de minimum" not in (r_on.ancre_info or {}).get("regle", "")      # texte périmé corrigé
+
+
+def test_v74_4_1_textes_de_regle_b_et_c_alignes_sur_la_selection_reelle(monkeypatch, tmp_path):
+    from app.engine.ticket_quotas import blend_probabilities
+    from app.models import RaceResult
+    r = _run_pipeline_offline(monkeypatch, tmp_path, "e2e_regle_bc")
+    jo = r["result"]["json_output"]
+    rb, rc = jo["ticket_B_quotas"]["regle"], jo["ticket_C_ancre_marche"]["regle"]
+    assert "non appliquées" in rb and "au moins 1 cheval par tranche" in rb and "dans [3,5] ;" not in rb       # texte périmé de B corrigé
+    assert "non appliquées" in rc and "pas de minimum par tranche" not in rc                                  # texte de C
+    res = RaceResult.model_validate(r["result"])
+    pi = {h.cheval.numero: p for h, p in zip(res.horses, blend_probabilities(res.horses))}
+    for info, tk in ((jo["ticket_B_quotas"], res.ticket_quotas), (jo["ticket_C_ancre_marche"], res.ticket_ancre)):
+        assert abs(info["captures_attendues_modele"] - sum(pi[t.numero] for t in tk)) < 2e-3                    # affichage = sélection finale

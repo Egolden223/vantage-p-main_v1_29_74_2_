@@ -540,6 +540,12 @@ C_REGLE_TEXTE = (
 )
 
 
+def b_regle_texte() -> str:
+    """Règle réelle du ticket B (v1.29.73+ : min1 par tranche puis score intra-tranche calibré ; bornes [3,5] non appliquées)."""
+    return ("8 chevaux ; au moins 1 cheval par tranche T1/T2/T3/T4 quand elle existe, puis complément par le score intra-tranche calibré de B ; "
+            f"bornes T1+T2 / T3+T4 [3,5] non appliquées ; au plus {OUTSIDER_CAP.get('B', 2)} chevaux de rang marché ≥ 9")
+
+
 def _c_couverture_top5_active() -> bool:
     """Ticket C : entrée conditionnelle d'outsiders/longshots (couverture top 5). Défaut actif ; VANTAGE_C_COUVERTURE_TOP5=0 le coupe."""
     if os.environ.get("VANTAGE_C_COUVERTURE_TOP5", "1").strip().lower() in ("0", "off", "none", "false", "non"):
@@ -805,6 +811,7 @@ def build_selection_for_ticket(
         "n_outsiders": n_outsiders,
         "ticket": ticket,
         "method": "calibrated_intra_tranche",
+        **({"regle": b_regle_texte()} if ticket == "B" else {}),
     }
 
 
