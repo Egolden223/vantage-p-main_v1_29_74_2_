@@ -770,10 +770,13 @@ def build_selection_for_ticket(
             already_selected=selected_nums,
         )
         if bests:
-            ok = _add(bests[0])
-            if not ok and ticket == "A" and tr == "T4":
-                # T4 refusé (qualité/outsider) → flag, on n'insiste pas
-                flags.append("A_T4_SKIPPED_QUALITY_OR_CAP")
+            # v1.29.74.5 (Golden 26/11/2026) : le minimum d'1 cheval par tranche (T4 = T4a ∪ T4b) est GARANTI pour A, B et C. Il n'est plus
+            # sauté pour T4 quand le plafond d'outsiders est atteint (ancien flag A_T4_SKIPPED_QUALITY_OR_CAP) : le plafond ne régit que le
+            # complément ci-dessous.
+            _hors_plafond = _is_outsider(bests[0], market_ranks) and n_outsiders >= cap
+            ok = _add(bests[0], force=True)
+            if ok and _hors_plafond:
+                flags.append(f"{ticket}_MIN1_{tr}_HORS_PLAFOND_OUTSIDERS")
             elif not ok:
                 flags.append(f"{ticket}_MIN1_{tr}_BLOCKED")
 

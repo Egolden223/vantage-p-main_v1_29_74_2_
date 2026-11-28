@@ -26,6 +26,8 @@ def _capture_from_audit(audit: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "taux_capture_B": None,
         "nb_captures_C": None,
         "taux_capture_C": None,
+        "nb_captures_D": None,
+        "taux_capture_D": None,
         "nb_captures_top4": None,
         "taux_capture_top4": None,
         "label_court": "capture non disponible",
@@ -52,6 +54,9 @@ def _capture_from_audit(audit: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     c = audit.get("audit_ticket_C") or {}
     if isinstance(c, dict):
         out["nb_captures_C"], out["taux_capture_C"] = _pair(c)
+    d = audit.get("audit_ticket_D") or {}
+    if isinstance(d, dict) and d and not d.get("erreur"):
+        out["nb_captures_D"], out["taux_capture_D"] = _pair(d)
 
     if audit.get("nb_captures_top4") is not None:
         out["nb_captures_top4"] = audit.get("nb_captures_top4")
@@ -73,6 +78,9 @@ def _capture_from_audit(audit: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if out["nb_captures_C"] is not None:
         pct = f"{out['taux_capture_C']*100:.0f}%" if out["taux_capture_C"] is not None else "?"
         parts.append(f"C {out['nb_captures_C']}/5 ({pct})")
+    if out["nb_captures_D"] is not None:
+        pct = f"{out['taux_capture_D']*100:.0f}%" if out["taux_capture_D"] is not None else "?"
+        parts.append(f"D {out['nb_captures_D']}/5 ({pct})")
     if out["nb_captures_top4"] is not None:
         pct = f"{out['taux_capture_top4']*100:.0f}%" if out["taux_capture_top4"] is not None else "?"
         parts.append(f"top4 {out['nb_captures_top4']}/4 ({pct})")
@@ -266,6 +274,8 @@ def lookup_prior_race(
             "taux_capture_B": cap.get("taux_capture_B"),
             "nb_captures_C": cap.get("nb_captures_C"),
             "taux_capture_C": cap.get("taux_capture_C"),
+            "nb_captures_D": cap.get("nb_captures_D"),
+            "taux_capture_D": cap.get("taux_capture_D"),
             "capture_label": cap.get("label_court"),
         })
 
@@ -370,6 +380,8 @@ def lookup_prior_race(
                 "taux_capture_B": cap.get("taux_capture_B"),
                 "nb_captures_C": cap.get("nb_captures_C"),
                 "taux_capture_C": cap.get("taux_capture_C"),
+            "nb_captures_D": cap.get("nb_captures_D"),
+            "taux_capture_D": cap.get("taux_capture_D"),
                 "capture_label": cap.get("label_court"),
             })
 

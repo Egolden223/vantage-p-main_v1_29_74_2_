@@ -816,7 +816,7 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
                 "toutes_les_contraintes": report,
                 "contraintes_en_echec": [r for r in report if r["status"] == "FAIL"],
                 "contraintes_en_warn": [r for r in report if r["status"] == "WARN"],
-                "hierarchie": "noyau > marché ≥2/3 > quota 4+4 > RAH-90",
+                "hierarchie": "noyau > marché ≥2/3 > min 1 cheval par tranche > RAH-90",
             }
             if nb_fail > 0:
                 st.status = StageStatus.WARNING
@@ -1092,6 +1092,9 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
                             "ticket": "B",
                             "selection_historique": (quotas_info or {}).get("selection"),
                         })
+                        _cb = quotas_info.get("composition") or {}
+                        quotas_info["t1_t2"] = int(_cb.get("T1", 0)) + int(_cb.get("T2", 0))          # affichage : sélection finale (plus de bande [3,5])
+                        quotas_info["t3_t4"] = int(_cb.get("T3", 0)) + int(_cb.get("T4", 0)) + int(_cb.get("T4a", 0)) + int(_cb.get("T4b", 0))
                         try:      # captures attendues recalculées sur la sélection finale de B
                             quotas_info["captures_attendues_modele"] = round(sum(_pi[i_] for i_ in _sel_b), 3)
                         except Exception:  # noqa: BLE001
@@ -1109,6 +1112,9 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
                             "ticket": "C",
                             "selection_historique": (ancre_info or {}).get("selection"),
                         })
+                        _cc = ancre_info.get("composition") or {}
+                        ancre_info["t1_t2"] = int(_cc.get("T1", 0)) + int(_cc.get("T2", 0))
+                        ancre_info["t3_t4"] = int(_cc.get("T3", 0)) + int(_cc.get("T4", 0)) + int(_cc.get("T4a", 0)) + int(_cc.get("T4b", 0))
                         try:      # captures attendues recalculées sur la sélection finale (l'ancienne valeur datait de la sélection historique)
                             ancre_info["captures_attendues_modele"] = round(sum(_pi[i_] for i_ in _sel_c), 3)
                         except Exception:  # noqa: BLE001
@@ -1177,6 +1183,12 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
                 _tb_d = [float(getattr(getattr(h, "synthesis", None), "ordre_final", 0.0) or 0.0) for h in horses]
                 pur_info = build_ticket_pur_top5(_pi_d, size=8, tie_break=_tb_d)
                 pur_info["pi_source"] = "melange_marche_pch"
+                _comp_d: dict = {}
+                for _i in pur_info["selection"]:
+                    _tr = getattr(getattr(horses[_i], "synthesis", None), "tranche", None)
+                    _k = "T4" if _tr is not None and _tr.value.upper().startswith("T4") else (_tr.value if _tr is not None else "HORS_TRANCHE")
+                    _comp_d[_k] = _comp_d.get(_k, 0) + 1
+                pur_info["composition"] = _comp_d
                 _sels_d = {"A": gmo.get("selection"), "B": (quotas_info or {}).get("selection"), "C": (ancre_info or {}).get("selection")}
                 for _lt, _sl in _sels_d.items():
                     if _sl:

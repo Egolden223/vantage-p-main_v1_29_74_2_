@@ -1597,6 +1597,9 @@ def test_run_full_audit_adds_ticket_c_and_comparison(monkeypatch, tmp_path):
     monkeypatch.setattr(cfg, "AI_POSTRACE", "0")
     audit = A.run_full_audit("abc2", result, [])
     assert set(audit["comparaison_tickets"]) == {"A_captures", "B_captures", "C_captures", "D_captures"}      # v1.29.74.3 : + ticket D
+    div = audit["diversification_tickets"]                                                                   # v1.29.74.5
+    assert set(div) >= {"recouvrements", "communs_a_tous", "union_nb_chevaux", "union_captures"} and "AB" in div["recouvrements"]
+    assert 0 <= div["union_captures"] <= 5 and 8 <= div["union_nb_chevaux"] <= 32
     assert audit["audit_ticket_C"]["nb_captures"] == audit["comparaison_tickets"]["C_captures"]
     agg = A.aggregate_audit_patterns([{"audit": audit}])
     assert agg["nb_courses_ticket_C"] == 1 and agg["taux_capture_moyen_ticket_C"] is not None
@@ -3050,3 +3053,40 @@ def test_v74_4_1_textes_de_regle_b_et_c_alignes_sur_la_selection_reelle(monkeypa
     pi = {h.cheval.numero: p for h, p in zip(res.horses, blend_probabilities(res.horses))}
     for info, tk in ((jo["ticket_B_quotas"], res.ticket_quotas), (jo["ticket_C_ancre_marche"], res.ticket_ancre)):
         assert abs(info["captures_attendues_modele"] - sum(pi[t.numero] for t in tk)) < 2e-3                    # affichage = sélection finale
+
+
+# ======================= Minimum 1 cheval par tranche garanti pour A, B, C (v1.29.74.5) =======================
+def test_v74_5_min1_par_tranche_garanti_a_b_c_et_diversification(monkeypatch, tmp_path):
+    from app.engine.post_race_audit import build_post_race_audit
+    from app.models import RaceResult
+    from app.scraping.turfoo_resultats import ArrivalHorse
+    r = _run_pipeline_offline(monkeypatch, tmp_path, "e2e_min1_abc")
+    res = RaceResult.model_validate(r["result"])
+    fam = lambda h: "T4" if h.synthesis.tranche.value.upper().startswith("T4") else h.synthesis.tranche.value    # noqa: E731
+    champ = {fam(h) for h in res.horses if h.synthesis.tranche}
+    num_fam = {h.cheval.numero: fam(h) for h in res.horses if h.synthesis.tranche}
+    for nom, tk in (("A", res.ticket), ("B", res.ticket_quotas), ("C", res.ticket_ancre)):
+        assert champ <= {num_fam[t.numero] for t in tk}, f"ticket {nom} : une tranche du champ n'est pas représentée (T4a+T4b = T4)"
+    assert "T4" in {num_fam[t.numero] for t in res.ticket}                           # régression : A sautait T4 (A_T4_SKIPPED_QUALITY_OR_CAP)
+    jo = res.json_output
+    assert "MIN1_TRANCHE_ACTIF_v1_29_74_5" in str(jo.get("gmo_v_flags"))              # GMO-V : plus de bande [3,5]
+    assert not [f for f in (jo.get("gmo_v_flags") or [])
+                if str(f).startswith(("QUOTA_REPAIR_PRINCIPAL", "QUOTA_REPAIR_FINAL", "QUOTA_REPAIR_APRES"))]   # ex-réparation de la bande [3,5]
+    rule = [x for x in (jo.get("contraintes_dures") or []) if x.get("rule") == "RAH-178/259"][0]
+    assert rule["status"] == "PASS" and "Minimum 1 cheval par tranche" in rule["label"]
+    nums = [h.cheval.numero for h in res.horses]
+    arr = [ArrivalHorse(rang=i + 1, numero=n, nom=f"CH{n}") for i, n in enumerate(nums[:5])]
+    a = build_post_race_audit(res, arr, None, ticket="A")
+
+
+def test_v74_5_1_ticket_d_visible_ui_prior_race_et_composition(monkeypatch, tmp_path):
+    from app.integrations.prior_race import _capture_from_audit
+    cap = _capture_from_audit({"nb_captures": 2, "audit_ticket_B": {"nb_captures": 1}, "audit_ticket_C": {"nb_captures": 3},
+                               "audit_ticket_D": {"nb_captures": 4}})
+    assert cap["nb_captures_D"] == 4 and abs(cap["taux_capture_D"] - 0.8) < 1e-9 and "D 4/5" in cap["label_court"]
+    assert _capture_from_audit({"nb_captures": 2})["nb_captures_D"] is None                  # audit sans D (anciennes versions)
+    html = open("static/index.html", encoding="utf-8").read()
+    assert "res.ticket_pur" in html and "auditExtraHtml(a, 'D'" in html and "nb_captures_D" in html     # D affiché dans l'interface
+    r = _run_pipeline_offline(monkeypatch, tmp_path, "e2e_d_ui")
+    d = r["result"]["json_output"]["ticket_D_pur_top5"]
+    assert sum(d["composition"].values()) == 8 and "T4a" not in d["composition"] and "T4b" not in d["composition"]

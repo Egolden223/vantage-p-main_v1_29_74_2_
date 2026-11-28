@@ -1,8 +1,8 @@
 """Version build et flags fusion."""
 from __future__ import annotations
 
-VERSION_RULESET = "v1.29.74.4.1"
-VERSION_BUILD = "v1.29.74.4.1-TEXTE-REGLE-B-25112026"
+VERSION_RULESET = "v1.29.74.5.1"
+VERSION_BUILD = "v1.29.74.5.1-TICKET-D-VISIBLE-UI-27112026"
 VERSION_PACKAGE = "2026-11-25"
 
 FUSION_FLAGS = {

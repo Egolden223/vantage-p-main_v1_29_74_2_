@@ -40,7 +40,7 @@ def discipline_internal_mix(discipline) -> Dict[str, int]:
       plat/haies : 2 T1 + 2 T2 + 2 T3 + 1 T4  (min 1 T4 obligatoire)
       steeple/défaut : proche plat, min 1 T4
 
-    Bornes bande T12/T34 restent [3,5]/[3,5].
+    Plafond T1 seulement ; plus de bande T12/T34 (v1.29.74.5) : minimum 1 cheval par tranche (_repair_min1_tranches).
     """
     from app.engine.common import disc_bucket
     try:
@@ -952,20 +952,10 @@ def run_gmo_v(race: RaceContext, horses: List[HorseScore],
                 ecurie_ok = relax_level >= 2 or all(v <= 2 for v in ecurie_c.values())
                 # sous-tranche soft ≤4
                 tranche_ok = relax_level >= 1 or all(v <= 4 for v in tranche_c.values())
-                # P1 v1.29.30: bandes T12/T34 — ne pas rendre [3,5] impossible
-                n_t12 = sum(1 for i in trial if (horses[i].synthesis.tranche and horses[i].synthesis.tranche.value in ("T1", "T2")))
-                n_t34 = sum(1 for i in trial if (horses[i].synthesis.tranche and horses[i].synthesis.tranche.value in ("T3", "T4a", "T4b", "T4A", "T4B")))
+                # v1.29.74.5 (Golden 26/11/2026) : la bande T1+T2 / T3+T4 [3,5] est SUPPRIMÉE. La seule contrainte de tranche est
+                # « au moins 1 cheval de chaque tranche T1/T2/T3/T4 (T4 = T4a ∪ T4b) », garantie après coup par _repair_min1_tranches.
                 steps_left = 7 - step  # après ajout, il restera steps_left places
-                # Si ticket presque plein, forcer trajectoire vers [3,5]
                 band_ok = True
-                if relax_level < 2 and step >= 5:
-                    final_t12_min, final_t12_max = n_t12, n_t12 + steps_left
-                    final_t34_min, final_t34_max = n_t34, n_t34 + steps_left
-                    # doit pouvoir encore atteindre au moins 3 de chaque côté
-                    if final_t12_max < 3 or final_t34_max < 3:
-                        band_ok = False
-                    if final_t12_min > 5 or final_t34_min > 5:
-                        band_ok = False
                 # P1 marché soft: aux dernières places, exiger progression vers market_min
                 market_ok = True
                 if relax_level < 2 and step >= 5:
@@ -1305,8 +1295,8 @@ def run_gmo_v(race: RaceContext, horses: List[HorseScore],
     _mix = discipline_internal_mix(getattr(race, "discipline", None))
 
     def _repair_internal_mix(S_local: list, note: str) -> list:
-        """Mix interne T1/T2/T3/T4 (01/10/2026) — après quotas bande [3,5].
-        max T1, min T2 si candidats, min T4 (plat/haies/attelé)."""
+        """Mix interne : plafond T1 seulement (v1.29.74.5). Les minimums par tranche (T2, T4, et désormais T1, T3) sont garantis
+        par _repair_min1_tranches ; la bande [3,5] n'existe plus."""
         for _pass in range(6):
             t1 = [i for i in S_local if _is_t1(i)]
             t2 = [i for i in S_local if _is_t2(i)]
@@ -1335,67 +1325,6 @@ def run_gmo_v(race: RaceContext, horses: List[HorseScore],
                             f"MIX_MAX_T1_{note}_in{horses[inj].cheval.numero}_out{horses[ej].cheval.numero}"
                         )
                         changed = True
-
-            # Min T2
-            t1 = [i for i in S_local if _is_t1(i)]
-            t2 = [i for i in S_local if _is_t2(i)]
-            if len(t2) < _mix["t2_min"]:
-                cands = [i for i in pool if i not in S_local and _is_t2(i)]
-                if not cands:
-                    cands = [i for i in all_indices if i not in S_local and _is_t2(i)]
-                if cands:
-                    # éjecter T1 excédentaire d'abord, sinon pire T1, sinon pire T12 hors T2
-                    if len(t1) > _mix["t1_target"]:
-                        eject_pool = t1
-                    else:
-                        eject_pool = [i for i in S_local if _is_t1(i) or (_is_t3(i) and len(t3) > 1)]
-                        if not eject_pool:
-                            eject_pool = [i for i in S_local if not _is_t2(i) and not _is_t4(i)]
-                    if eject_pool:
-                        inj = _best_inject(cands)
-                        ej = _worst_eject(eject_pool)
-                        if not (ej in core_protected and inj not in core_protected):
-                            trial = [inj if x == ej else x for x in S_local]
-                            # respecter bande [3,5]
-                            n12 = sum(1 for i in trial if _is_t12(i))
-                            n34 = sum(1 for i in trial if _is_t34(i))
-                            if 3 <= n12 <= 5 and 3 <= n34 <= 5:
-                                S_local = trial
-                                flags.append(
-                                    f"MIX_MIN_T2_{note}_in{horses[inj].cheval.numero}_out{horses[ej].cheval.numero}"
-                                )
-                                changed = True
-
-            # Min T4 (plat/haies/attelé)
-            t4 = [i for i in S_local if _is_t4(i)]
-            if len(t4) < _mix["t4_min"]:
-                cands = [i for i in pool if i not in S_local and _is_t4(i)]
-                if not cands:
-                    cands = [i for i in all_indices if i not in S_local and _is_t4(i)]
-                if cands:
-                    # éjecter T1 au-delà target, sinon T3 en trop
-                    t1 = [i for i in S_local if _is_t1(i)]
-                    t3 = [i for i in S_local if _is_t3(i)]
-                    if len(t1) > _mix["t1_target"]:
-                        eject_pool = t1
-                    elif len(t3) > 1:
-                        eject_pool = t3
-                    else:
-                        eject_pool = [i for i in S_local if _is_t12(i) and not _is_t2(i)]
-                    if eject_pool:
-                        inj = _best_inject(cands)
-                        ej = _worst_eject(eject_pool)
-                        if not (ej in core_protected and inj not in core_protected):
-                            trial = [inj if x == ej else x for x in S_local]
-                            n12 = sum(1 for i in trial if _is_t12(i))
-                            n34 = sum(1 for i in trial if _is_t34(i))
-                            n4 = sum(1 for i in trial if _is_t4(i))
-                            if 3 <= n12 <= 5 and 3 <= n34 <= 5 and n4 <= _mix["t4_max"]:
-                                S_local = trial
-                                flags.append(
-                                    f"MIX_MIN_T4_{note}_in{horses[inj].cheval.numero}_out{horses[ej].cheval.numero}"
-                                )
-                                changed = True
 
             if not changed:
                 break
@@ -1443,7 +1372,7 @@ def run_gmo_v(race: RaceContext, horses: List[HorseScore],
     # Le quartile n'est plus dans core_protected (évite rigidité Argentan) ;
     # il reste un filet secondaire dans _worst_eject uniquement.
     # v1.29.29 — NOYAU ABANDONNÉ (top-3 marché + top-3 score + favori unanime)
-    # Sélection pilotée par p_boost + quotas T12/T34 [3,5] uniquement.
+    # Sélection pilotée par p_boost + minimum 1 cheval par tranche (v1.29.74.5 ; ex-quotas T12/T34 [3,5]).
     core_protected: set = set()
     flags.append("NOYAU_DESACTIVE_v12929")
     flags.append(
@@ -1504,72 +1433,42 @@ def run_gmo_v(race: RaceContext, horses: List[HorseScore],
             return hybrid_candidate_score(i, trv, q_top5[i], p_boost[i], axes)
         return min(use, key=_sc)
 
-    QUOTA_MIN = 3
-    QUOTA_MAX = 5
+    def _fam(i: int) -> str:
+        """Famille de tranche : T1, T2, T3 ou T4 (T4a et T4b sont une seule tranche, v1.29.74.5)."""
+        v = _tr_val(i)
+        return "T4" if v.upper().startswith("T4") else v
 
-    def _repair_quota_flexible(S_local: list, note: str) -> list:
-        """v1.29.18 (Golden 22/09) -- remplace le quota rigide 4+4 par une
-        plage souple [3,5] de chaque côté (T1+T2 et T3+T4), ticket toujours
-        à 8. Corrige déficit ET excès. Ne touche jamais le noyau protégé
-        pour un déficit ; peut y toucher pour un excès si aucun cheval
-        hors-noyau n'est disponible côté excédentaire (log explicite)."""
+    _FAMILLES = ("T1", "T2", "T3", "T4")
+
+    def _repair_min1_tranches(S_local: list, note: str) -> list:
+        """v1.29.74.5 (Golden 26/11/2026) -- remplace DÉFINITIVEMENT les quotas T1+T2 / T3+T4 [3,5] : le ticket compte au moins
+        1 cheval de chaque tranche T1/T2/T3/T4 (T4 = T4a ∪ T4b) tant que la tranche existe dans le champ, ticket toujours à 8.
+        Un cheval manquant est injecté (meilleur score hybride RAH-266) en échange du plus faible d'une tranche qui en compte
+        au moins 2 : on ne casse jamais le minimum d'une autre tranche."""
         for _ in range(8):
-            t12 = [i for i in S_local if _is_t12(i)]
-            t34 = [i for i in S_local if _is_t34(i)]
-            if QUOTA_MIN <= len(t12) <= QUOTA_MAX and QUOTA_MIN <= len(t34) <= QUOTA_MAX:
+            comptes = {f: 0 for f in _FAMILLES}
+            for i in S_local:
+                if _fam(i) in comptes:
+                    comptes[_fam(i)] += 1
+            manquantes = [f for f in _FAMILLES
+                          if comptes[f] == 0 and any(_fam(i) == f for i in all_indices if i not in S_local)]
+            if not manquantes:
                 break
-            if len(t34) < QUOTA_MIN:
-                cands = [i for i in pool if i not in S_local and _is_t34(i)]
-                if not cands:
-                    cands = [i for i in all_indices if i not in S_local and _is_t34(i)]
-                if not cands or not t12:
-                    flags.append(f"QUOTA_REPAIR_FAIL_T34_{note}")
-                    break
-                inj = _best_inject(cands)
-                ej = _worst_eject(t12)
-                if ej in core_protected and inj not in core_protected:
-                    flags.append(f"QUOTA_REPAIR_REFUS_EJECT_CORE_n{horses[ej].cheval.numero}_{note}")
-                    break
-                S_local = [inj if x == ej else x for x in S_local]
-                flags.append(f"QUOTA_REPAIR_{note}_in{horses[inj].cheval.numero}_out{horses[ej].cheval.numero}")
-            elif len(t12) < QUOTA_MIN:
-                cands = [i for i in pool if i not in S_local and _is_t12(i)]
-                if not cands:
-                    cands = [i for i in all_indices if i not in S_local and _is_t12(i)]
-                if not cands or not t34:
-                    flags.append(f"QUOTA_REPAIR_FAIL_T12_{note}")
-                    break
-                inj = _best_inject(cands)
-                ej = _worst_eject(t34)
-                if ej in core_protected and inj not in core_protected:
-                    flags.append(f"QUOTA_REPAIR_REFUS_EJECT_CORE_n{horses[ej].cheval.numero}_{note}")
-                    break
-                S_local = [inj if x == ej else x for x in S_local]
-                flags.append(f"QUOTA_REPAIR_{note}_in{horses[inj].cheval.numero}_out{horses[ej].cheval.numero}")
-            elif len(t12) > QUOTA_MAX:
-                cands = [i for i in pool if i not in S_local and _is_t34(i)]
-                if not cands:
-                    cands = [i for i in all_indices if i not in S_local and _is_t34(i)]
-                eject_cands = [i for i in t12 if i not in core_protected]
-                if not cands or not eject_cands:
-                    flags.append(f"QUOTA_EXCES_T12_NON_CORRIGE_{note}")
-                    break
-                inj = _best_inject(cands)
-                ej = min(eject_cands, key=lambda i: p_boost[i])
-                S_local = [inj if x == ej else x for x in S_local]
-                flags.append(f"QUOTA_EXCES_T12_CORRIGE_{note}_in{horses[inj].cheval.numero}_out{horses[ej].cheval.numero}")
-            elif len(t34) > QUOTA_MAX:
-                cands = [i for i in pool if i not in S_local and _is_t12(i)]
-                if not cands:
-                    cands = [i for i in all_indices if i not in S_local and _is_t12(i)]
-                eject_cands = [i for i in t34 if i not in core_protected]
-                if not cands or not eject_cands:
-                    flags.append(f"QUOTA_EXCES_T34_NON_CORRIGE_{note}")
-                    break
-                inj = _best_inject(cands)
-                ej = min(eject_cands, key=lambda i: p_boost[i])
-                S_local = [inj if x == ej else x for x in S_local]
-                flags.append(f"QUOTA_EXCES_T34_CORRIGE_{note}_in{horses[inj].cheval.numero}_out{horses[ej].cheval.numero}")
+            f = manquantes[0]
+            cands = [i for i in pool if i not in S_local and _fam(i) == f]
+            if not cands:
+                cands = [i for i in all_indices if i not in S_local and _fam(i) == f]
+            eject_pool = [i for i in S_local if comptes.get(_fam(i), 0) > 1]
+            if not cands or not eject_pool:
+                flags.append(f"MIN1_TRANCHE_IMPOSSIBLE_{f}_{note}")
+                break
+            inj = _best_inject(cands)
+            ej = _worst_eject(eject_pool)
+            if ej in core_protected and inj not in core_protected:
+                flags.append(f"MIN1_TRANCHE_REFUS_EJECT_CORE_n{horses[ej].cheval.numero}_{note}")
+                break
+            S_local = [inj if x == ej else x for x in S_local]
+            flags.append(f"MIN1_TRANCHE_{note}_{f}_in{horses[inj].cheval.numero}_out{horses[ej].cheval.numero}")
         return S_local
 
 
@@ -1634,15 +1533,12 @@ def run_gmo_v(race: RaceContext, horses: List[HorseScore],
             n_in = sum(1 for i in top_market_brut if i in S)
         flags.append(f"MARCHE_COUVERTURE_FINALE={sum(1 for i in top_market_brut if i in S)}/3_need={int(hw.get('market_min', 2))}")
 
-    # ----- 2) Quota [3,5] chaque côté — choix qualité dans chaque bande -----
-    # v1.29.18 (Golden 22/09) : remplace le forçage rigide 4+4 par un appel
-    # à _repair_quota_flexible (déficit ET excès, plage [3,5]) — la logique
-    # de choix/éjection est désormais centralisée dans une seule fonction
-    # au lieu d'être dupliquée ici avec un seuil figé à 4.
+    # ----- 2) Minimum 1 cheval par tranche (T1/T2/T3/T4, T4 = T4a ∪ T4b) -----
+    # v1.29.74.5 (Golden 26/11/2026) : remplace définitivement la bande T1+T2 / T3+T4 [3,5] (v1.29.18) par _repair_min1_tranches.
     if len(S) >= 8:
         S_pre_q = list(S)
         q_pre = sum(q_top5[i] for i in S_pre_q)
-        S = _repair_quota_flexible(S, "PRINCIPAL")
+        S = _repair_min1_tranches(S, "PRINCIPAL")
         S = _repair_internal_mix(S, "PRINCIPAL")
         q_post = sum(q_top5[i] for i in S)
         if q_post + 1e-12 < q_pre - hw["repair_eps"]:
@@ -1651,7 +1547,8 @@ def run_gmo_v(race: RaceContext, horses: List[HorseScore],
             flags.append(f"QUOTA_REPAIR_SIGMA_Q_DELTA={q_post - q_pre:.4f}")
         t12 = [i for i in S if _is_t12(i)]
         t34 = [i for i in S if _is_t34(i)]
-        flags.append(f"QUOTA_TRANCHE_FINAL_T12={len(t12)}_T34={len(t34)}")
+        flags.append(f"QUOTA_TRANCHE_FINAL_T12={len(t12)}_T34={len(t34)}")       # informatif : plus aucune borne
+        flags.append("MIN1_TRANCHE_ACTIF_v1_29_74_5")
         flags.append("HYBRID_SELECT_v12930")
         # Mix libre T1 vs T2 (et T3 vs T4) — purement informatif
         mix = {}
@@ -1664,7 +1561,7 @@ def run_gmo_v(race: RaceContext, horses: List[HorseScore],
         # ----- 2bis) Place réservée longshot (v1.29.34) -----
         # Si au moins un cheval hors ticket a tocard>=0.35 ET cote>=30 (T3/T4),
         # et qu'aucun du ticket ne satisfait ce profil, injecter le meilleur
-        # en échange du T34 le plus faible (sans casser quota [3,5]).
+        # en échange du T34 le plus faible (sans casser le minimum d'1 cheval par tranche).
         # Objectif structurel : convertir le signal longshot en place ticket
         # (Chantilly SPEEDY GREEN tocard 0.35 @51 non retenu).
         def _is_longshot_signal(i: int) -> bool:
@@ -1703,7 +1600,11 @@ def run_gmo_v(race: RaceContext, horses: List[HorseScore],
                     q_top5[i],
                 ),
             )
-            t34_now = [i for i in S if _is_t34(i)]
+            _cnt_f = {}
+            for x_ in S:
+                _cnt_f[_fam(x_)] = _cnt_f.get(_fam(x_), 0) + 1
+            # v1.29.74.5 : on n'éjecte qu'un cheval dont la tranche en compte ≥ 2, ou de la même tranche que l'entrant (min1 préservé)
+            t34_now = [i for i in S if _is_t34(i) and (_cnt_f.get(_fam(i), 0) > 1 or _fam(i) == _fam(inj))]
             if t34_now:
                 ej = min(t34_now, key=lambda i: (p_boost[i], q_top5[i]))
                 # ne pas éjecter si l'éjecté a aussi un fort tocard
@@ -1779,7 +1680,7 @@ def run_gmo_v(race: RaceContext, horses: List[HorseScore],
         flags.append(f"RAH90_ICP_FAVORIS_FIN={sum(1 for i in S if _icp(i) >= 6.0)}")
 
     # ----- 4) Réparation quota finale (après RAH-90 / marché) -----
-    S = _repair_quota_flexible(S, "FINAL")
+    S = _repair_min1_tranches(S, "FINAL")
     S = _repair_internal_mix(S, "FINAL")
     t12 = [i for i in S if _is_t12(i)]
     t34 = [i for i in S if _is_t34(i)]
@@ -1826,7 +1727,7 @@ def run_gmo_v(race: RaceContext, horses: List[HorseScore],
         })
     # Le remplacement ci-dessus peut avoir rouvert un léger déséquilibre
     # de quota -- une dernière passe légère le referme si besoin.
-    S = _repair_quota_flexible(S, "APRES_RAH266")
+    S = _repair_min1_tranches(S, "APRES_RAH266")
     S = _repair_internal_mix(S, "APRES_RAH266")
 
     # ----- 6) Plafond T4b (100-300/1, extrêmes) -- note opérationnelle -----

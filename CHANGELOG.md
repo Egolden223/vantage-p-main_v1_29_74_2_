@@ -8,6 +8,40 @@
 
 ---
 
+# v1.29.74.5.1 — TICKET D VISIBLE DANS L'INTERFACE (AFFICHAGE UNIQUEMENT) — 27 novembre 2026
+**Aucune sélection modifiée.** Vérification : le ticket D était bien construit (JSON `ticket_D_pur_top5`, `RaceResult.ticket_pur`, audit, batch, tests) mais **n'était pas affiché** dans l'interface (`static/index.html`) ni dans le résumé « traitement précédent » (`prior_race.py`).
+- Interface : bandeau « Ticket D — pur P(Top 5) » après le ticket C ; section d'audit post-course du ticket D ; en-têtes de tickets : composition par tranche à la place de « T1+T2 / T3+T4 » ; titres de B et C alignés sur leurs règles réelles (plus de « [3,5] »).
+- `prior_race.py` : `nb_captures_D`, `taux_capture_D` et « D x/5 » dans le libellé court.
+- `pur_info["composition"]` (tranches du ticket D, T4a+T4b = T4). 1 test ajouté.
+- À noter : un audit produit par une version antérieure à la v1.29.74.3 (ex. v1.29.74.1) ne contient pas de ticket D.
+
+---
+
+# v1.29.74.5 — MINIMUM 1 CHEVAL PAR TRANCHE GARANTI POUR A, B ET C (T4 = T4a ∪ T4b) — 26 novembre 2026
+**Changement de sélection du ticket A (et de B dans les cas à plafond atteint).** C inchangé. D inchangé.
+
+## Demande (Golden, 26/11/2026)
+Remplacer définitivement les quotas T1+T2 / T3+T4 par « au minimum 1 cheval de chaque tranche », T4a et T4b formant une seule tranche T4, pour les tickets A, B et C.
+
+## Constat sur le code
+- Les tickets finaux A, B et C sont construits par les philosophies (`build_selection_abc`, v1.29.73) : min1 par tranche, T4 = T4a ∪ T4b, **mais le min1 de T4 pouvait être sauté** pour A quand le plafond d'outsiders (A = 1) était atteint (flag `A_T4_SKIPPED_QUALITY_OR_CAP`) ; B pouvait être bloqué de la même façon (`B_MIN1_<tranche>_BLOCKED`).
+- La bande [3,5] ne subsistait plus que dans la chaîne intermédiaire : sélection GMO-V (hill-climb, `_repair_quota_flexible`, mix interne), contrainte dure RAH-178/259 (affichage de conformité) et calcul historique de B/C. Ces étapes ne déterminent pas le ticket final quand les philosophies sont actives, mais elles gardaient la logique [3,5] en repli et dans le rapport de conformité.
+
+## Changements
+- **A, B (philosophies, `ticket.py`)** : le min1 est **garanti** (`_add(..., force=True)`) : le plafond d'outsiders ne régit plus que le complément. Flag `A_MIN1_T4_HORS_PLAFOND_OUTSIDERS` (ou `B_…`) quand un entrant dépasse le plafond. C : déjà garanti (min1 par échange).
+- **GMO-V (`gmo_v.py`)** : trajectoire vers [3,5] supprimée dans le hill-climb ; `_repair_quota_flexible` remplacée par `_repair_min1_tranches` (≥ 1 cheval de T1, T2, T3, T4 présents dans le champ, échange avec le plus faible d'une tranche qui en compte ≥ 2) ; le slot longshot ne casse plus un min1 ; le mix interne ne garde que le plafond T1. Flag `MIN1_TRANCHE_ACTIF_v1_29_74_5`.
+- **Contrainte dure RAH-178/259 (`constraints.py`)** : « Minimum 1 cheval par tranche (T4 = T4a+T4b) » (FAIL si une tranche présente dans le champ n'a aucun cheval dans le ticket) à la place de la plage [3,5]/[3,5].
+- **Affichage** : `t1_t2` / `t3_t4` de B et C recalculés sur la sélection finale.
+- **Audit (affichage seulement)** : nouvelle clé `diversification_tickets` : recouvrements deux à deux (A/B/C/D), chevaux communs à tous, taille de l'union et captures de l'union.
+
+## Non modifié
+- Le calcul historique de B/C (`build_ticket_quotas` avec bornes [3,5]) subsiste comme étape intermédiaire et repli (philosophies coupées) ; ses tests historiques sont conservés. Les plafonds t1_max (3) du mix interne GMO-V, d'outsiders de A (1) et de B (2) sont conservés.
+
+## Tests
+1 test ajouté (min1 par tranche pour A, B, C avec T4 = T4a+T4b, flags GMO-V, contrainte RAH-178/259) ; l'audit complet vérifie `diversification_tickets`.
+
+---
+
 # v1.29.74.4.1 — TEXTE DE RÈGLE DU TICKET B ALIGNÉ SUR LA SÉLECTION RÉELLE — 25 novembre 2026
 **Correction d'affichage uniquement : les sélections d'A, B, C et D sont inchangées.** Le champ `regle` de `ticket_B_quotas` affichait encore « T1+T2 et T3+T4 dans [3,5] » (bornes non appliquées depuis la v1.29.70) ; il décrit maintenant la règle réelle (min1 par tranche, puis score intra-tranche calibré de B, bornes [3,5] non appliquées, plafond de 2 outsiders de rang ≥ 9). `captures_attendues_modele` de B recalculées sur la sélection finale. 1 test ajouté.
 

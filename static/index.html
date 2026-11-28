@@ -326,6 +326,7 @@ async function searchRace(forceContinue, forceReprocess){
               ${ex.nb_captures_A!=null ? `<br/><span style="opacity:.9">Ticket A : <strong>${ex.nb_captures_A}/5</strong>${ex.taux_capture_A!=null?` (${(ex.taux_capture_A*100).toFixed(0)}%)`:''}</span>` : ''}
               ${ex.nb_captures_B!=null ? ` · Ticket B : <strong>${ex.nb_captures_B}/5</strong>${ex.taux_capture_B!=null?` (${(ex.taux_capture_B*100).toFixed(0)}%)`:''}` : ''}
               ${ex.nb_captures_C!=null ? ` · Ticket C : <strong>${ex.nb_captures_C}/5</strong>${ex.taux_capture_C!=null?` (${(ex.taux_capture_C*100).toFixed(0)}%)`:''}` : ''}
+              ${ex.nb_captures_D!=null ? ` · Ticket D : <strong>${ex.nb_captures_D}/5</strong>${ex.taux_capture_D!=null?` (${(ex.taux_capture_D*100).toFixed(0)}%)`:''}` : ''}
             </div>
             <span style="font-size:.75rem;opacity:.85">
               Dossier : ${ex.folder_hf||'—'} · Statut : ${ex.status||'—'} ·
@@ -539,8 +540,9 @@ function render(race){
       anoms.slice(0,15).map(a=>`<div style="font-size:.82rem;">[${a.severite}] ${a.numero!=null?'n°'+a.numero+' ':''}${escapeHtml(a.champ)} — ${escapeHtml(a.detail)}</div>`).join('') + '</details>';
   }
 
-  html += stripHtml('Ticket B — quotas par tranche', res.ticket_quotas, res.quotas_info, horses) + structHtml('B', res.structures_tickets);
-  html += stripHtml('Ticket C — ancré marché (mélange marché + PCH ; T1+T2 et T3+T4 dans [3,5])', res.ticket_ancre, res.ancre_info, horses) + structHtml('C', res.structures_tickets);
+  html += stripHtml('Ticket B — min. 1 cheval par tranche + score intra-tranche calibré', res.ticket_quotas, res.quotas_info, horses) + structHtml('B', res.structures_tickets);
+  html += stripHtml('Ticket C — ancré marché (8 plus petites cotes · min. 1 par tranche · outsiders admis si la couverture du top 5 s\'améliore)', res.ticket_ancre, res.ancre_info, horses) + structHtml('C', res.structures_tickets);
+  html += stripHtml('Ticket D — pur P(Top 5) : les 8 plus grandes probabilités, sans contrainte (challenger de mesure)', res.ticket_pur, res.pur_info, horses);
 
   html += '<table><thead><tr><th>N°</th><th>Cheval</th><th>Cote</th><th>PCH</th><th>ORDRE_FINAL</th>'+
           '<th>Tranche</th><th>IFT</th><th>Flags</th></tr></thead><tbody>';
@@ -634,7 +636,7 @@ function stripHtml(titre, slots, info, horses){
   const qi = info || {};
   const trOf = n => { const h = (horses||[]).find(x=>x.numero===n); return h && h.tranche ? h.tranche : ''; };
   let t = `<div style="font-weight:700;margin:.2rem 0 .3rem;">${titre}
-      <small style="font-weight:400">(T1+T2 : ${qi.t1_t2 ?? '—'} · T3+T4 : ${qi.t3_t4 ?? '—'}${qi.applied_grid ? ' · grille ' + qi.applied_grid.join('-') + (qi.target_grid ? ' (cible ' + qi.target_grid.join('-') + ')' : '') : ''} · captures attendues : ${qi.captures_attendues_modele ?? '—'} vs ticket A : ${qi.captures_attendues_ticket_A ?? '—'})</small></div>`;
+      <small style="font-weight:400">(${qi.composition ? Object.entries(qi.composition).map(([k,v])=>k+' '+v).join(' · ') : 'T1+T2 : '+(qi.t1_t2 ?? '—')+' · T3+T4 : '+(qi.t3_t4 ?? '—')}${qi.applied_grid ? ' · grille ' + qi.applied_grid.join('-') + (qi.target_grid ? ' (cible ' + qi.target_grid.join('-') + ')' : '') : ''} · captures attendues : ${qi.captures_attendues_modele ?? '—'} vs ticket A : ${qi.captures_attendues_ticket_A ?? '—'})</small></div>`;
   t += '<div class="ticket-strip">';
   slots.forEach(s=>{ t += `<div class="slot"><div class="pos">${s.position} · ${trOf(s.numero)}</div><div class="num">${s.numero}</div><div class="name">${escapeHtml(s.nom)}</div></div>`; });
   return t + '</div>';
@@ -746,6 +748,7 @@ function renderAudit(a, raceId){
   
   html += auditExtraHtml(a, 'B', 'quotas par tranche');
   html += auditExtraHtml(a, 'C', 'ancré marché : mélange marché + PCH');
+  html += auditExtraHtml(a, 'D', 'pur P(Top 5), challenger de mesure');
 
   box.innerHTML = html;
 }

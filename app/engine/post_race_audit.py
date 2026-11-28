@@ -816,6 +816,22 @@ def run_full_audit(race_id: str, result: RaceResult, urls: List[str]) -> Dict[st
                                                             resultats_complets=resultats_complets)
         except Exception as e:  # noqa: BLE001
             audit["audit_ticket_D"] = {"erreur": str(e)}
+    try:      # v1.29.74.5 : diversification A/B/C (D) -- recouvrement des chevaux et captures de l'union
+        _tk = {"A": list(result.ticket), "B": list(getattr(result, "ticket_quotas", None) or []),
+               "C": list(getattr(result, "ticket_ancre", None) or []), "D": list(getattr(result, "ticket_pur", None) or [])}
+        _ns = {k: {t.numero for t in v} for k, v in _tk.items() if v}
+        _top5 = {c["numero"] for c in (audit.get("chevaux_captures") or [])} | {c["numero"] for c in (audit.get("chevaux_manques") or [])}
+        _union = set().union(*_ns.values()) if _ns else set()
+        _ks = sorted(_ns)
+        audit["diversification_tickets"] = {
+            "recouvrements": {f"{a}{b}": len(_ns[a] & _ns[b]) for ia, a in enumerate(_ks) for b in _ks[ia + 1:]},
+            "communs_a_tous": len(set.intersection(*_ns.values())) if _ns else 0,
+            "union_nb_chevaux": len(_union),
+            "union_captures": len(_union & _top5),
+            "note": "recouvrement = nombre de chevaux communs (sur 8) ; union_captures = chevaux du top 5 présents dans au moins un ticket",
+        }
+    except Exception as _ediv:  # noqa: BLE001 -- affichage seulement
+        audit["diversification_tickets"] = {"erreur": str(_ediv)}
     audit["comparaison_tickets"] = {"D_captures": (audit.get("audit_ticket_D") or {}).get("nb_captures"),
                                     "A_captures": audit.get("nb_captures"),
                                     "B_captures": (audit.get("audit_ticket_B") or {}).get("nb_captures"),

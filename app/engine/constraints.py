@@ -110,42 +110,29 @@ def check_hard_constraints(
         "detail": market_detail + ("" if n_market_in >= 2 else " -- non bloquant (hiérarchie interne > marché)"),
     })
 
-    # RAH-178/259 -- quotas T1-T4
-    # v1.29.18 (22/09/2026, Golden) : quota assoupli -- T1+T2 ET T3+T4
-    # chacun dans [3,5] (au lieu du 4+4 rigide du 20/09). L'ancien palier
-    # WARN "3+5 toléré" devient la cible normale (PASS), pas un repli.
+    # RAH-178/259 -- minimum 1 cheval par tranche T1/T2/T3/T4 (T4 = T4a ∪ T4b)
+    # v1.29.74.5 (Golden 26/11/2026) : remplace définitivement la plage [3,5]/[3,5] (v1.29.18). FAIL si une tranche présente dans
+    # le champ n'a aucun cheval dans le ticket.
+    def _fam_t(h):
+        t = h.synthesis.tranche.value if h.synthesis.tranche else None
+        return None if t is None else ("T4" if t.upper().startswith("T4") else t)
     tranches: Dict[str, int] = {}
     for h in sel:
         t = h.synthesis.tranche.value if h.synthesis.tranche else "HORS_TRANCHE"
         tranches[t] = tranches.get(t, 0) + 1
+    champ_f = {f for f in (_fam_t(h) for h in horses) if f}
+    ticket_f = {f for f in (_fam_t(h) for h in sel) if f}
+    manquantes = sorted(champ_f - ticket_f)
     n_t12 = tranches.get("T1", 0) + tranches.get("T2", 0)
     n_t34 = tranches.get("T3", 0) + tranches.get("T4a", 0) + tranches.get("T4b", 0)
-    # Fallback cote / ordre_final si tranche absente (anti HORS_TRANCHE)
-    for h in sel:
-        if h.synthesis.tranche is None:
-            c = h.cheval.cote_avant_course if h.cheval.cote_avant_course is not None else h.cheval.cote_matin
-            if c is not None and c > 0:
-                if c < 15:
-                    n_t12 += 1
-                else:
-                    n_t34 += 1
-            else:
-                # dernier recours : hors-cote → compter en T3/T4 (outsider)
-                n_t34 += 1
-    quota_ok = 3 <= n_t12 <= 5 and 3 <= n_t34 <= 5
-    detail = f"répartition={tranches} → T1/T2={n_t12} T3/T4={n_t34} (cible [3,5]/[3,5], ticket=8)"
-    if quota_ok:
+    detail = f"répartition={tranches} → au moins 1 cheval par tranche présente dans le champ ({sorted(champ_f)})"
+    if not manquantes:
         st_q = "PASS"
         detail += " | sous-mix libre (qualité intra-tranche)"
     else:
-        # WARN si 2+6 ou 6+2 (hors plage stricte)
-        if (n_t12 >= 2 and n_t34 >= 2):
-            st_q = "WARN"
-            detail += " -- QUOTA_HORS_PLAGE (cible stricte [3,5]/[3,5] sur ticket 8)"
-        else:
-            st_q = "FAIL"
-            detail += " -- QUOTA_PLAGE_35_NON_RESPECTEE"
-    report.append({"rule": "RAH-178/259", "label": "Quotas T1-T4 (plage [3,5]/[3,5])",
+        st_q = "FAIL"
+        detail += f" -- MIN1_TRANCHE_MANQUANT {manquantes}"
+    report.append({"rule": "RAH-178/259", "label": "Minimum 1 cheval par tranche (T4 = T4a+T4b)",
                     "status": st_q,
                     "detail": detail})
 
