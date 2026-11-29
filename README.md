@@ -1,10 +1,19 @@
-# PROTOCOL VANTAGE v1.29.74.5.1
+# PROTOCOL VANTAGE v1.29.74.8
 
 Application FastAPI de pronostic PMU (trot, plat, obstacle). Déploiement Render (`render.yaml`, Dockerfile).
 
 - Version courante : `app/version.py` (source de vérité). Historique : `CHANGELOG.md` (seul changelog autorisé).
 - Règles du dépôt : 100 fichiers maximum (`tests/test_regressions.py::test_repo_file_budget`), caches et `data/` hors dépôt.
 - Archives locales : `{AAAA-MM-JJ}_R{n}C{m}_{discipline}_{hippodrome}_{distance}m` ; Hugging Face : `{JJ-MM-AA}-{discipline}-{hippodrome}-{distance}m`.
+
+## Pistes d'optimisation v1.29.74.8 (29 novembre 2026)
+
+- Risque de non-classement au trot (D, couverture de C, ticket A), gain minimal des échanges de C, fiabilité de l'écart et plancher de probabilité de B ; tous actifs avec coupe-circuit ; mesures et limites (fuite de données du rejeu trot) dans `CHANGELOG.md`.
+
+## Version finale v1.29.74.7 (28 novembre 2026)
+
+- Les 4 tickets sont en production et indépendants (aucune exclusion de chevaux : un cheval bien placé peut figurer dans les quatre) : **A** couverture qualité, **B** value contrôlée, **C** ancre marché (outsiders de tout rang admis s'ils améliorent la couverture du top 5), **D** probabilités (8 plus grandes P(Top 5)).
+- Au moins 1 cheval de chaque tranche (T4a+T4b = T4) garanti sur A, B et C ; échange min1 de C corrigé ; l'interface affiche les 4 tickets. Détail dans `CHANGELOG.md`.
 
 ## Min 1 cheval par tranche v1.29.74.5 (26 novembre 2026)
 

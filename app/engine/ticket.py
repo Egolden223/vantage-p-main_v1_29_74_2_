@@ -521,6 +521,10 @@ def score_intra_tranche(
     elif ticket == "C":
         ecart = max(0.0, min(0.15, ecart))
 
+    # v1.29.74.8 : B -- l'écart modèle/marché est RÉDUIT quand l'historique est court (peu de départs = modèle peu fiable) : fiabilité = min(1, départs/5)
+    if ticket == "B":
+        ecart *= _fiabilite_ecart(h)
+
     raw = (
         w[0] * sig["s_propre"]
         + w[1] * sig["forme"]
@@ -530,7 +534,41 @@ def score_intra_tranche(
         + w[5] * sig["gru"]
         - sig["veto"]
     )
+    # v1.29.74.8 : A -- risque de non-classement au trot (excès par rapport à la moyenne du trot ; bonus si historique propre)
+    if ticket == "A":
+        raw -= _dq_coef_a() * _excès_dq(h)
     return raw
+
+
+def _excès_dq(h) -> float:
+    try:
+        from app.engine.ticket_quotas import risque_non_classement, dq_strength
+        if dq_strength() <= 0:
+            return 0.0
+        e = risque_non_classement(h)
+        return 0.0 if e is None else float(e)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def _dq_coef_a() -> float:
+    try:
+        return max(0.0, float(os.environ.get("VANTAGE_DQ_A_COEF", "0.5")))
+    except ValueError:
+        return 0.5
+
+
+def _fiabilite_ecart(h) -> float:
+    """min(1, nombre de départs dans la musique / 5) ; 1.0 si la musique est indisponible (pas de pénalisation sans information)."""
+    try:
+        from app.scraping.musique import parse_musique
+        musique = getattr(getattr(h, "cheval", None), "musique", None)
+        if not musique:
+            return 1.0
+        n = len(parse_musique(musique))
+        return min(1.0, n / 5.0)
+    except Exception:  # noqa: BLE001
+        return 1.0
 
 
 C_REGLE_TEXTE = (
@@ -544,6 +582,14 @@ def b_regle_texte() -> str:
     """Règle réelle du ticket B (v1.29.73+ : min1 par tranche puis score intra-tranche calibré ; bornes [3,5] non appliquées)."""
     return ("8 chevaux ; au moins 1 cheval par tranche T1/T2/T3/T4 quand elle existe, puis complément par le score intra-tranche calibré de B ; "
             f"bornes T1+T2 / T3+T4 [3,5] non appliquées ; au plus {OUTSIDER_CAP.get('B', 2)} chevaux de rang marché ≥ 9")
+
+
+def _c_gain_min() -> float:
+    """Gain minimal de P(Top 5) pour qu'un échange de couverture ait lieu dans C (défaut 0,02 ; évite les remplacements dus au bruit)."""
+    try:
+        return max(1e-9, float(os.environ.get("VANTAGE_C_GAIN_MIN", "0.02")))
+    except ValueError:
+        return 0.02
 
 
 def _c_couverture_top5_active() -> bool:
@@ -693,27 +739,31 @@ def build_selection_for_ticket(
         for h in top8:
             _add(h, force=True)
 
-        # min1 : si une tranche manque, tenter 1 swap
-        for tr in GROUPES:
-            if composition.get(tr, 0) == 0 and by_tr.get(tr):
-                # chercher le meilleur de la tranche absente
-                bests = select_best_in_tranche(
-                    by_tr[tr], "C", tr, n, modele_ranks, k=1, is_trot=is_trot
-                )
-                if not bests:
-                    continue
-                candidate = bests[0]
-                # retirer le plus faible du ticket actuel (dernier du top8 marché)
-                if selected:
-                    worst = selected[-1]
-                    wnum = getattr(getattr(worst, "cheval", None), "numero", None)
-                    selected.remove(worst)
-                    selected_nums.discard(wnum)
-                    wtr = _get_tranche(worst)
-                    if wtr:
-                        composition[wtr] = max(0, composition.get(wtr, 1) - 1)
-                    flags.append(f"C_SWAP_MIN1_{tr}")
-                    _add(candidate, force=True)
+        # min1 : tant qu'une tranche présente dans le champ manque, échanger un cheval. v1.29.74.7 : on ne retire JAMAIS le seul cheval
+        # d'une tranche (un échange pouvait supprimer le cheval injecté par l'échange précédent, ou l'unique représentant d'une autre
+        # tranche) ; on retire le plus mal coté du marché parmi les tranches qui comptent au moins 2 chevaux.
+        _tentees = set()
+        for _ in range(len(GROUPES) * 2):
+            manquantes = [tr for tr in GROUPES if composition.get(tr, 0) == 0 and by_tr.get(tr) and tr not in _tentees]
+            if not manquantes:
+                break
+            tr = manquantes[0]
+            _tentees.add(tr)
+            bests = select_best_in_tranche(by_tr[tr], "C", tr, n, modele_ranks, k=1, is_trot=is_trot)
+            removables = [h_ for h_ in selected if composition.get(_get_tranche(h_) or "", 0) > 1]
+            if not bests or not removables:
+                flags.append(f"C_MIN1_{tr}_IMPOSSIBLE")
+                continue
+            candidate = bests[0]
+            worst = max(removables, key=lambda h_: market_ranks.get(getattr(getattr(h_, "cheval", None), "numero", None), 99))
+            wnum = getattr(getattr(worst, "cheval", None), "numero", None)
+            selected.remove(worst)
+            selected_nums.discard(wnum)
+            wtr = _get_tranche(worst)
+            if wtr:
+                composition[wtr] = max(0, composition.get(wtr, 1) - 1)
+            flags.append(f"C_SWAP_MIN1_{tr}")
+            _add(candidate, force=True)
 
         # v1.29.74.4 : plafond de rang marché 8 LEVÉ pour C. Un cheval de n'importe quel rang (outsider, longshot) entre dans le ticket
         # s'il AMÉLIORE la couverture du top 5, c.-à-d. si sa P(Top 5) est strictement supérieure à celle du membre qu'il remplace ;
@@ -733,7 +783,7 @@ def build_selection_for_ticket(
                         break
                     cand = max(pool, key=lambda h_: (pi_num[_num(h_)], -market_ranks.get(_num(h_), 99)))
                     worst = min(removables, key=lambda h_: (pi_num[_num(h_)], -market_ranks.get(_num(h_), 99)))
-                    if pi_num[_num(cand)] <= pi_num[_num(worst)] + 1e-9:
+                    if pi_num[_num(cand)] <= pi_num[_num(worst)] + _c_gain_min():     # v1.29.74.8 : gain minimal (anti-bruit)
                         break
                     wtr, ctr = _get_tranche(worst), _get_tranche(cand)
                     selected[selected.index(worst)] = cand
@@ -791,6 +841,20 @@ def build_selection_for_ticket(
         s = score_intra_tranche(h, ticket, tr, n, modele_ranks, is_trot)
         remaining_scored.append((s, h))
     remaining_scored.sort(key=lambda x: -x[0])
+
+    # v1.29.74.8 : B -- plancher de probabilité absolue : un cheval dont P(Top 5) < 0,10 n'entre pas dans le complément « value »
+    # (il reste éligible en dernier recours si le ticket ne peut pas être rempli autrement).
+    if ticket == "B":
+        try:
+            from app.engine.ticket_quotas import blend_probabilities
+            _pis = blend_probabilities(horses)
+            _pi_by = {getattr(getattr(h_, "cheval", None), "numero", None): float(_pis[i_]) for i_, h_ in enumerate(horses) if i_ < len(_pis)}
+            _plancher = float(os.environ.get("VANTAGE_B_PLANCHER_PI", "0.10"))
+            _ok = [(s_, h_) for s_, h_ in remaining_scored if _pi_by.get(getattr(getattr(h_, "cheval", None), "numero", None), 1.0) >= _plancher]
+            _ko = [(s_, h_) for s_, h_ in remaining_scored if (s_, h_) not in _ok]
+            remaining_scored = _ok + _ko
+        except Exception:  # noqa: BLE001
+            pass
 
     for s, h in remaining_scored:
         if len(selected) >= size:

@@ -1189,6 +1189,9 @@ def run_pipeline(race_id: str, urls: list, auto_audit: bool = False,
                     _k = "T4" if _tr is not None and _tr.value.upper().startswith("T4") else (_tr.value if _tr is not None else "HORS_TRANCHE")
                     _comp_d[_k] = _comp_d.get(_k, 0) + 1
                 pur_info["composition"] = _comp_d
+                from app.engine.ticket_quotas import risque_non_classement as _rnc
+                pur_info["risque_non_classement_trot"] = {horses[_i].cheval.numero: round(_e, 3) for _i in range(len(horses))
+                                                          if (_e := _rnc(horses[_i])) is not None}
                 _sels_d = {"A": gmo.get("selection"), "B": (quotas_info or {}).get("selection"), "C": (ancre_info or {}).get("selection")}
                 for _lt, _sl in _sels_d.items():
                     if _sl:

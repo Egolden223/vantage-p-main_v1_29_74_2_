@@ -8,6 +8,55 @@
 
 ---
 
+# v1.29.74.8 — PISTES D'OPTIMISATION VALIDÉES : IMPLÉMENTÉES ET ACTIVES — 29 novembre 2026
+Feu vert de Golden (29/11/2026) : toutes les pistes proposées sont implémentées et **actives** lorsqu'elles n'existaient pas déjà. Vérification préalable sur le code et sur le corpus de 169 courses / 2 567 partants (lot d'audits `vantage_analyse_20261129`).
+
+## Déjà présent (non réimplémenté)
+- **Dérive des cotes** (cote matin → cote avant course, timeline) : `synthesis.py`. **Déferrage, œillères, changement de driver / équipement, numéro de départ** : PCH et modules GRU. **Forme relative au niveau de la course** : NRC (valeur PMU relative au champ). **Cote démarginée** : `blend_weights` / `pl_inclusion`. **Musique** : un incident compte pour la pire place (10) dans la forme. **Taille du champ** : `n_partants` dans les scores.
+
+## Implémenté
+1. **Risque de non-classement au trot** (`ticket_quotas.risque_non_classement`, `dq_ajust_rangs`) : taux de non-classement mesuré selon le nombre d'incidents passés (trot : 7,4 % / 14,4 % / 21,8 % / 28,4 % / 34,6 % pour 0 à 4 incidents ; moyenne 16,6 %). On corrige l'**excès** par rapport à la moyenne (bonus si historique propre, malus sinon), car marché et PCH en intègrent déjà une partie. Appliqué : (a) au classement mélangé via `blend_weights` donc **ticket D et échanges de couverture de C** (équivalent PL : poids × (1 − excès)) ; (b) au score intra-tranche du **ticket A** (−0,5 × excès). Hors trot : aucun ajustement (plat 0,5 % ; obstacle 27 % sans gradient). Coupe-circuit : `VANTAGE_DQ_STRENGTH=0`, `VANTAGE_DQ_A_COEF=0`.
+2. **Ticket C : gain minimal de P(Top 5)** pour un échange de couverture (0,02 ; `VANTAGE_C_GAIN_MIN`), contre 1e-9 auparavant : plus de remplacements dus au bruit.
+3. **Ticket B : fiabilité de l'écart** (écart modèle/marché × min(1, départs/5)) et **plancher de probabilité absolue** (P(Top 5) ≥ 0,10 pour entrer dans le complément ; `VANTAGE_B_PLANCHER_PI`). Le minimum par tranche reste prioritaire.
+4. `json_output["ticket_D_pur_top5"]["risque_non_classement_trot"]` : excès de risque par cheval (mesure future).
+
+## Non implémenté (sans effet sur la sélection)
+- **Loi d'arrivée Henery / Stern et calibration isotonique par discipline** : transformations monotones du même classement, donc mêmes 8 chevaux pour D et pour les échanges de C ; elles ne changeraient que les chiffres de « captures attendues » affichés.
+- **Poids du mélange marché/PCH par discipline** : α = 0,5 est le meilleur réglage mesuré sur le plat ; le trot ne peut pas être calibré sur les rejeux antérieurs à la v1.29.68 (voir ci-dessous) et les audits propres sont trop peu nombreux.
+
+## Résultats mesurés (corpus, à interpréter avec prudence)
+- Risque de non-classement sur D : +0,012 capture (trot +0,025, intervalle [-0,05 ; +0,10]), 10 courses sur 164 modifiées : **effet non significatif**.
+- **Fuite de la valeur PMU du trot rejoué : déjà corrigée depuis la v1.29.68** (`common.attenuer_valeur_pmu_trot`, branchée dans l'orchestrateur, testée) : en rejeu, la valeur PMU du trot est ramenée à zéro et SRI/NRC retombent sur les gains. Vérification (29/11/2026) : sur les 70 courses de trot rejoué du corpus, **69 datent de versions antérieures à la v1.29.68** (v1.29.52 à v1.29.67.1) et portent la fuite (valeur moyenne des 5 premiers 51,8 contre 38,6 ; pouvoir discriminant du PCH 0,83 contre 0,71 en pré-course ; PCH − marché = +0,39 contre 0,00) ; la seule course postérieure (v1.29.73.1) a une valeur PMU absente (neutralisée) et aucun signe de fuite. Les gains et cumuls des fiches (repli de NRC) ne fuient pas dans ce corpus (pouvoir discriminant identique en rejeu et en pré-course). **Règle d'usage du corpus : pour le trot rejoué, n'utiliser que les audits ≥ v1.29.68** (colonne `version_moteur` de `courses.csv`) ; les chiffres de trot rejoué des versions antérieures (dont l'avantage mesuré de D sur le marché au trot) sont surestimés.
+- Champs jamais renseignés dans ce corpus : `ch_dq_12m`, `ch_incidents_30j`, `oeilleres_premiere_fois` (toujours 0) ; seule la musique donne l'historique d'incidents.
+
+## Tests
+4 tests ajoutés (table de risque et hors trot, intégration dans D/A et coupe-circuit, fiabilité de B et gain minimal de C, plancher de B). Test d'invariants sur champs aléatoires inchangé (0 anomalie).
+
+---
+
+# v1.29.74.7 — VERSION FINALE : LES 4 TICKETS A, B, C, D EN PRODUCTION — 28 novembre 2026
+Cette version regroupe v1.29.74.3 à v1.29.74.5.1 : **tous les tickets sont en production, sans mode fantôme ni option à activer.** Les profils expérimentaux « A Moteur / B Valeur » de la v1.29.74.6 (fantôme) sont **abandonnés et retirés** : poids non calibrés, et le profil A sans marché contredisait la mesure documentée (précision de choix en T2 : ≈ 0,505 contre ≈ 0,576 pour le tri marché).
+
+## Les quatre tickets (indépendants : un cheval bien placé peut figurer dans les quatre ; aucune exclusion, aucune place réservée)
+- **A « Couverture qualité »** : forme + score propre + solidité, marché renforcé en T2 ; plafond outsiders 1.
+- **B « Value contrôlée »** : écart modèle/marché positif + GRU/pépite ; plafond outsiders 2.
+- **C « Ancre marché »** : 8 plus petites cotes ; échange min1 ; tout outsider ou longshot de tout rang entre s'il améliore la couverture du top 5 (P(Top 5) supérieure au membre remplacé).
+- **D « Probabilités »** : les 8 plus grandes P(Top 5) (mélange 50 % marché + 50 % PCH), sans contrainte.
+Les poids intra-tranche de A, B et C sont ceux du document de philosophies (vérifiés un à un : 12/12 identiques).
+
+## Garanties
+- A, B et C : au moins 1 cheval de chaque tranche T1/T2/T3/T4 (T4a ∪ T4b) quand elle existe dans le champ ; la bande [3,5] n'existe plus dans les tickets, le GMO-V ni les contraintes dures.
+- **Correction (ticket C)** : l'échange min1 pouvait retirer le seul cheval d'une tranche (≈ 1 % des champs ; il retirait par exemple le cheval injecté par l'échange précédent). Il retire désormais le plus mal coté du marché parmi les tranches comptant au moins 2 chevaux.
+- Test d'invariants sur 400 champs aléatoires (4 à 20 partants, tranches manquantes, trot ou non) : taille 8, aucun doublon, min1 respecté pour A, B et C ; vérifié aussi sur 4 500 champs hors suite de tests : 0 anomalie.
+
+## Retiré
+`WEIGHTS_DISTINCT`, paramètre `profile`, clé `shadow_philosophies_distinctes`, flag `philosophies_distinctes_fantome`, variable `VANTAGE_SHADOW_DISTINCT`.
+
+## Coupe-circuits conservés (aucun n'est nécessaire en fonctionnement normal)
+`VANTAGE_TICKET_D=0` (D), `VANTAGE_C_COUVERTURE_TOP5=0` (entrées par couverture dans C).
+
+---
+
 # v1.29.74.5.1 — TICKET D VISIBLE DANS L'INTERFACE (AFFICHAGE UNIQUEMENT) — 27 novembre 2026
 **Aucune sélection modifiée.** Vérification : le ticket D était bien construit (JSON `ticket_D_pur_top5`, `RaceResult.ticket_pur`, audit, batch, tests) mais **n'était pas affiché** dans l'interface (`static/index.html`) ni dans le résumé « traitement précédent » (`prior_race.py`).
 - Interface : bandeau « Ticket D — pur P(Top 5) » après le ticket C ; section d'audit post-course du ticket D ; en-têtes de tickets : composition par tranche à la place de « T1+T2 / T3+T4 » ; titres de B et C alignés sur leurs règles réelles (plus de « [3,5] »).

@@ -51,6 +51,54 @@ def _cote_ref(h) -> float:
     return float(c) if c and float(c) > 1.0 else 999.0
 
 
+# ---------------------------------------------------------------------------------------------------------------------------------
+# v1.29.74.8 -- RISQUE DE NON-CLASSEMENT (trot). Taux de non-classement (disqualifié pour allure irrégulière, arrêté, tombé) observé selon le
+# nombre d'incidents dans la musique, mesuré sur le corpus de 169 courses / 2 567 partants (trot attelé : 7,4 % sans incident passé,
+# 14,4 % à 1, 21,8 % à 2, 28,4 % à 3, 34,6 % à 4 et plus ; moyenne 16,6 %). Hors trot aucun gradient mesurable (plat : 0,5 % ; obstacle :
+# 27 % quel que soit l'historique) : aucun ajustement. La probabilité de victoire/place du marché et le PCH intègrent déjà une partie de
+# ce risque : on ne corrige que l'EXCÈS par rapport à la moyenne du trot (bonus si historique propre, malus sinon).
+# ---------------------------------------------------------------------------------------------------------------------------------
+TAUX_NON_CLASSEMENT_TROT = {0: 0.074, 1: 0.144, 2: 0.218, 3: 0.284, 4: 0.346}
+TAUX_MOYEN_NON_CLASSEMENT_TROT = 0.166
+
+
+def risque_non_classement(h) -> float | None:
+    """Excès de risque de non-classement du cheval par rapport à la moyenne du trot (en probabilité), ou None hors trot / sans musique."""
+    try:
+        from app.scraping.musique import parse_musique
+        musique = getattr(getattr(h, "cheval", None), "musique", None)
+        starts = parse_musique(musique) if musique else []
+    except Exception:  # noqa: BLE001
+        return None
+    if not starts:
+        return None
+    trot = sum(1 for s in starts if str(getattr(s, "discipline", "") or "").startswith("TROT"))
+    if trot * 2 < len(starts):        # majorité de départs hors trot : pas de gradient mesuré
+        return None
+    n_inc = min(sum(1 for s in starts if getattr(s, "incident", None) and getattr(s, "incident") != "RETROGRADE"), 4)
+    return TAUX_NON_CLASSEMENT_TROT[n_inc] - TAUX_MOYEN_NON_CLASSEMENT_TROT
+
+
+def dq_strength() -> float:
+    import os
+    try:
+        return max(0.0, float(os.environ.get("VANTAGE_DQ_STRENGTH", "1.0")))
+    except ValueError:
+        return 1.0
+
+
+def dq_ajust_rangs(horses: Sequence[Any], beta: float) -> List[float]:
+    """Ajustement de rang (positif = meilleur) équivalent, dans le modèle Plackett-Luce w = exp(-β(rang-1)), à multiplier le poids par
+    (1 - excès) : Δrang = -ln(1 - excès) / β. Nul hors trot ou si VANTAGE_DQ_STRENGTH=0."""
+    import math
+    s = dq_strength()
+    out = []
+    for h in horses:
+        e = risque_non_classement(h) if s > 0 else None
+        out.append(0.0 if e is None else -s * (-math.log(1.0 - max(-0.5, min(0.6, e))) / max(beta, 1e-9)))
+    return out
+
+
 def blend_weights(horses: Sequence[Any], alpha: float | None = None, beta: float | None = None,
                   ajust_rang: Sequence[float] | None = None, alpha_t3: float | None = None) -> List[float]:
     """Poids Plackett-Luce w = exp(-β·(rang-1)) du MÉLANGE MARCHÉ + PCH (v1.29.58 : exposés pour structurer les tickets).
@@ -82,6 +130,9 @@ def blend_weights(horses: Sequence[Any], alpha: float | None = None, beta: float
     score = [((a3 if _cle(horses[i]) == "T3" else a) * rank_m[i]) + ((1 - (a3 if _cle(horses[i]) == "T3" else a)) * rank_p[i]) for i in range(n)]
     if ajust_rang is not None:          # v1.29.64 : ajustement DIRECT du score de classement (en rangs ; positif = meilleur) — ticket B / renforcement GRU
         score = [score[i] - float(ajust_rang[i]) for i in range(n)]
+    if dq_strength() > 0:               # v1.29.74.8 : risque de non-classement (trot) -- D et couverture de C
+        _dq = dq_ajust_rangs(horses, b)
+        score = [score[i] - _dq[i] for i in range(n)]
     order = sorted(range(n), key=lambda i: (score[i], rank_m[i]))
     rank = [0] * n
     for pos, i in enumerate(order, 1):

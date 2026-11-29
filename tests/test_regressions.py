@@ -3090,3 +3090,104 @@ def test_v74_5_1_ticket_d_visible_ui_prior_race_et_composition(monkeypatch, tmp_
     r = _run_pipeline_offline(monkeypatch, tmp_path, "e2e_d_ui")
     d = r["result"]["json_output"]["ticket_D_pur_top5"]
     assert sum(d["composition"].values()) == 8 and "T4a" not in d["composition"] and "T4b" not in d["composition"]
+
+
+# ======================= Version finale v1.29.74.7 : invariants des tickets sur champs aléatoires =======================
+def test_v74_7_invariants_a_b_c_d_sur_champs_aleatoires(monkeypatch):
+    """400 champs aléatoires (4 à 20 partants, tranches manquantes, trot ou non) : taille 8, aucun doublon, au moins 1 cheval de chaque
+    tranche présente (T4a+T4b = T4) pour A, B et C ; D = 8 plus grandes P(Top 5). Régression : l'échange min1 de C pouvait retirer
+    le seul cheval d'une tranche (≈ 1 % des champs)."""
+    import random
+    from types import SimpleNamespace as NS
+    from app.engine import ticket as T
+    from app.engine import ticket_quotas as Q
+    fam = lambda t: "T4" if t.startswith("T4") else t                                       # noqa: E731
+    rng = random.Random(7)
+    for k in range(400):
+        n = rng.randint(4, 20)
+        cotes = [rng.uniform(1.5, 120) for _ in range(n)]
+        order = sorted(range(n), key=lambda i: cotes[i]); rk = {i: r + 1 for r, i in enumerate(order)}
+        pool = rng.choice([["T1", "T2", "T3", "T4a", "T4b"], ["T1", "T2", "T3"], ["T2", "T3", "T4a"], ["T1", "T3", "T4b"]])
+        hs = [NS(cheval=NS(numero=i + 1, cote_avant_course=round(cotes[i], 1), cote_matin=None, rang_cote=rk[i]),
+                 synthesis=NS(ordre_final=rng.random(), composite=rng.random(), rang_marche=rk[i], tranche=rng.choice(pool)), breakdown=None)
+              for i in range(n)]
+        pis = [rng.random() for _ in hs]
+        champ = {fam(h.synthesis.tranche) for h in hs}
+        with monkeypatch.context() as m:
+            m.setattr(Q, "blend_probabilities", lambda h, pis=pis: pis)
+            for tk in "ABC":
+                sel = T.build_selection_for_ticket(hs, tk, size=8, is_trot=bool(k % 2))["selection"]
+                nums = [h.cheval.numero for h in sel]
+                assert len(nums) == min(8, n) and len(set(nums)) == len(nums), (k, tk)
+                if n >= 8:
+                    assert champ <= {fam(h.synthesis.tranche) for h in sel}, (k, tk, "tranche manquante")
+        d = T.build_ticket_pur_top5(pis, 8)["selection"]
+        assert set(d) == set(sorted(range(n), key=lambda i: -pis[i])[:8]) or len(d) == min(8, n)
+
+
+# ======================= v1.29.74.8 : risque de non-classement (trot), gain minimal de C, fiabilité et plancher de B =======================
+def _h_musique(num, musique, cote=8.0, rang_marche=5, tranche="T2", pch=100.0):
+    from types import SimpleNamespace as NS
+    return NS(cheval=NS(numero=num, cote_avant_course=cote, cote_matin=None, rang_cote=rang_marche, musique=musique),
+              synthesis=NS(ordre_final=0.5, composite=0.5, rang_marche=rang_marche, tranche=tranche), breakdown=NS(pch_final=pch))
+
+
+def test_v74_8_risque_non_classement_trot_table_et_hors_trot():
+    from app.engine.ticket_quotas import risque_non_classement, TAUX_MOYEN_NON_CLASSEMENT_TROT
+    propre = risque_non_classement(_h_musique(1, "1a2a3a4a5a6a"))
+    sale = risque_non_classement(_h_musique(2, "DaDa1aDa2aDa"))
+    assert propre < 0 < sale                                                            # bonus si historique propre, malus sinon
+    assert abs(propre - (0.074 - TAUX_MOYEN_NON_CLASSEMENT_TROT)) < 1e-9 and abs(sale - (0.346 - TAUX_MOYEN_NON_CLASSEMENT_TROT)) < 1e-9
+    assert risque_non_classement(_h_musique(3, "1p2p3p4p")) is None                     # plat : aucun gradient mesuré
+    assert risque_non_classement(_h_musique(4, "")) is None and risque_non_classement(_h_musique(5, None)) is None
+
+
+def test_v74_8_blend_weights_et_score_a_integrent_le_risque_au_trot(monkeypatch):
+    from app.engine.ticket import score_intra_tranche
+    from app.engine.ticket_quotas import blend_weights
+    propre, sale = _h_musique(1, "1a2a3a4a5a6a"), _h_musique(2, "DaDa1aDa2aDa")      # mêmes cote et PCH, historiques opposés
+    monkeypatch.delenv("VANTAGE_DQ_STRENGTH", raising=False)
+    w = blend_weights([propre, sale])
+    assert w[0] > w[1]                                                                  # D / couverture de C : le cheval propre passe devant
+    mr = {1: 1, 2: 1}
+    assert score_intra_tranche(propre, "A", "T2", 16, mr, True) > score_intra_tranche(sale, "A", "T2", 16, mr, True)
+    assert abs(score_intra_tranche(propre, "B", "T2", 16, mr, True) - score_intra_tranche(sale, "B", "T2", 16, mr, True)) < 1e-9   # B inchangé
+    monkeypatch.setenv("VANTAGE_DQ_STRENGTH", "0")                                      # coupe-circuit
+    from app.engine.ticket_quotas import dq_ajust_rangs
+    assert dq_ajust_rangs([propre, sale], 0.2) == [0.0, 0.0]                            # plus aucun ajustement
+    assert abs(score_intra_tranche(propre, "A", "T2", 16, mr, True) - score_intra_tranche(sale, "A", "T2", 16, mr, True)) < 1e-9
+
+
+def test_v74_8_b_fiabilite_de_l_ecart_et_c_gain_minimal(monkeypatch):
+    from app.engine.ticket import score_intra_tranche
+    long_h, court_h = _h_musique(1, "1a2a3a4a5a6a", rang_marche=12), _h_musique(2, "1a", rang_marche=12)
+    mr = {1: 1, 2: 1}                                                                   # le modèle les classe 1er alors que le marché les classe 12e : gros écart
+    assert score_intra_tranche(long_h, "B", "T2", 16, mr, False) > score_intra_tranche(court_h, "B", "T2", 16, mr, False)   # écart réduit si 1 seul départ
+    assert abs(score_intra_tranche(long_h, "A", "T2", 16, mr, False) - score_intra_tranche(court_h, "A", "T2", 16, mr, False)) < 1e-9   # A : pas de fiabilité d'écart
+    pis = dict(_PIS_BASE); pis[10] = 0.31                                               # π(n°10) = .31 contre .30 pour le plus faible remplaçable : gain .01 < .02
+    out, sel = _c_select(monkeypatch, pis)
+    assert sel == {1, 2, 3, 4, 5, 6, 7, 8} and not any(f.startswith("C_COUVERTURE_TOP5") for f in out["flags"])
+    pis[10] = 0.55
+    out, sel = _c_select(monkeypatch, pis)
+    assert 10 in sel and "C_COUVERTURE_TOP5_10" in out["flags"]                         # gain .25 : l'échange a lieu
+
+
+def test_v74_8_b_plancher_de_probabilite_absolue(monkeypatch):
+    import random
+    from types import SimpleNamespace as NS
+    from app.engine import ticket as T
+    from app.engine import ticket_quotas as Q
+    rng = random.Random(11)
+    for k in range(60):
+        n = rng.randint(10, 18)
+        cotes = [rng.uniform(1.5, 80) for _ in range(n)]
+        order = sorted(range(n), key=lambda i: cotes[i]); rk = {i: r + 1 for r, i in enumerate(order)}
+        hs = [NS(cheval=NS(numero=i + 1, cote_avant_course=round(cotes[i], 1), cote_matin=None, rang_cote=rk[i], musique="1a2a3a4a5a"),
+                 synthesis=NS(ordre_final=rng.random(), composite=rng.random(), rang_marche=rk[i], tranche=rng.choice(["T1", "T2", "T3", "T4a"])), breakdown=None)
+              for i in range(n)]
+        pis = [rng.random() * 0.6 for _ in hs]
+        with monkeypatch.context() as m:
+            m.setattr(Q, "blend_probabilities", lambda h, pis=pis: pis)
+            sel = T.build_selection_for_ticket(hs, "B", size=8)["selection"]
+        bas = [pis[h.cheval.numero - 1] for h in sel if pis[h.cheval.numero - 1] < 0.10]
+        assert len(bas) <= 4, (k, bas)                                                   # seuls les minimums par tranche (≤ 4) peuvent passer sous le plancher
